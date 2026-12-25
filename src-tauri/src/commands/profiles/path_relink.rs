@@ -84,60 +84,6 @@ pub(crate) fn resolve_rel_path_inside_library(
     Some(normalize_clean_path(&canon.to_string_lossy()))
 }
 
-#[cfg(test)]
-mod wsl_tests {
-    use super::*;
-
-    #[cfg(windows)]
-    #[test]
-    fn relink_matches_wsl_host_aliases_without_matching_sibling_folders() {
-        let old = "//wsl$/Ubuntu/home/me/Audio";
-        let prefix = format!("{old}/");
-        assert_eq!(
-            replace_folder_or_prefix(
-                "//WSL.LOCALHOST/Ubuntu/home/me/Audio/sub",
-                old,
-                &prefix,
-                &prefix.to_lowercase(),
-                "C:/Audio",
-            ),
-            Some("C:/Audio/sub".to_string()),
-        );
-        assert_eq!(
-            replace_folder_or_prefix(
-                "//wsl.localhost/Ubuntu/home/me/Audio2/sub",
-                old,
-                &prefix,
-                &prefix.to_lowercase(),
-                "C:/Audio",
-            ),
-            None,
-        );
-    }
-
-    #[test]
-    fn never_relinks_generic_unc_or_unc_relative_paths() {
-        assert!(sanitize_direct_existing_dir(r"\\evil\share\Audio").is_none());
-        assert!(resolve_rel_path_inside_library(
-            r"\\evil\share\Audio",
-            "kick.wav",
-            false,
-        )
-        .is_none());
-        assert!(resolve_rel_path_inside_library(
-            r"\\wsl.localhost\Ubuntu\home\me\Audio",
-            r"\\evil\share",
-            false,
-        )
-        .is_none());
-        assert!(sanitize_wsl_folder_in_libraries(
-            r"\\evil\share\Audio",
-            &[r"\\wsl.localhost\Ubuntu\home\me\Audio".to_string()],
-        )
-        .is_none());
-    }
-}
-
 fn resolve_scope_rel_paths_on_import(
     obj: &mut serde_json::Map<String, serde_json::Value>,
     section_key: &str,
@@ -537,4 +483,58 @@ pub(crate) fn relink_prefix_in_all_profiles_settings(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod wsl_tests {
+    use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn relink_matches_wsl_host_aliases_without_matching_sibling_folders() {
+        let old = "//wsl$/Ubuntu/home/me/Audio";
+        let prefix = format!("{old}/");
+        assert_eq!(
+            replace_folder_or_prefix(
+                "//WSL.LOCALHOST/Ubuntu/home/me/Audio/sub",
+                old,
+                &prefix,
+                &prefix.to_lowercase(),
+                "C:/Audio",
+            ),
+            Some("C:/Audio/sub".to_string()),
+        );
+        assert_eq!(
+            replace_folder_or_prefix(
+                "//wsl.localhost/Ubuntu/home/me/Audio2/sub",
+                old,
+                &prefix,
+                &prefix.to_lowercase(),
+                "C:/Audio",
+            ),
+            None,
+        );
+    }
+
+    #[test]
+    fn never_relinks_generic_unc_or_unc_relative_paths() {
+        assert!(sanitize_direct_existing_dir(r"\\evil\share\Audio").is_none());
+        assert!(resolve_rel_path_inside_library(
+            r"\\evil\share\Audio",
+            "kick.wav",
+            false,
+        )
+        .is_none());
+        assert!(resolve_rel_path_inside_library(
+            r"\\wsl.localhost\Ubuntu\home\me\Audio",
+            r"\\evil\share",
+            false,
+        )
+        .is_none());
+        assert!(sanitize_wsl_folder_in_libraries(
+            r"\\evil\share\Audio",
+            &[r"\\wsl.localhost\Ubuntu\home\me\Audio".to_string()],
+        )
+        .is_none());
+    }
 }

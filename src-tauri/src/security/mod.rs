@@ -23,7 +23,6 @@ pub use os_shell::{
     reveal_file_in_explorer,
 };
 pub(crate) use path_guards::reject_symlink_ancestors;
-pub(crate) use path_guards::canonical_wsl_path;
 pub use path_guards::{
     collect_profile_layer_dirs, collect_profile_slice_dirs, display_leaf, ensure_inside,
     ensure_not_inside_user_dir, ensure_safe_export_dir, has_ntfs_ads_colon,
