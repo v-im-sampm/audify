@@ -2,7 +2,7 @@ use super::with_read_conn;
 use crate::audio_engine::output::AudioOutputDeviceInfo;
 use crate::audio_engine::{AudioEngineState, AudioSyncPayload, LoadTrackRequest};
 use crate::db::AppState;
-use crate::security::{sanitize_err, validate_audio_path_in_scope};
+use crate::security::{sanitize_err, validate_audio_path_for_read};
 use tauri::State;
 
 #[tauri::command]
@@ -27,7 +27,7 @@ pub async fn audio_engine_load(
 
     let canon_path = tauri::async_runtime::spawn_blocking(move || {
         with_read_conn(&state_owned, |conn| {
-            validate_audio_path_in_scope(conn, &state_owned.user_dir, &file_path)
+            validate_audio_path_for_read(conn, &state_owned.user_dir, &file_path)
                 .map_err(|e| sanitize_err(&state_owned.user_dir, &e))
         })
     })

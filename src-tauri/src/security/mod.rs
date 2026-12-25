@@ -23,11 +23,15 @@ pub use os_shell::{
     reveal_file_in_explorer,
 };
 pub(crate) use path_guards::reject_symlink_ancestors;
+pub(crate) use path_guards::canonical_wsl_path;
 pub use path_guards::{
     collect_profile_layer_dirs, collect_profile_slice_dirs, display_leaf, ensure_inside,
     ensure_not_inside_user_dir, ensure_safe_export_dir, has_ntfs_ads_colon,
-    is_forbidden_os_or_root_path, is_safe_library_dir, is_unc_or_network_path,
-    normalize_clean_path, sanitize_err, strip_verbatim_prefix, validate_audio_path_in_scope,
+    is_forbidden_os_or_root_path, is_safe_indexed_library_dir, is_safe_library_dir,
+    is_unc_or_network_path, is_wsl_unc_path, validate_wsl_audio_in_library,
+    validate_wsl_dir_in_library,
+    normalize_clean_path, sanitize_err, strip_verbatim_prefix, validate_audio_path_for_read,
+    validate_audio_path_in_scope, validate_wsl_directory_for_read,
     validate_path_in_libraries_or_cache, AuthorizedAudioScope,
 };
 

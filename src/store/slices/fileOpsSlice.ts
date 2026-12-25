@@ -4,6 +4,7 @@ import {
   releaseAudioFileHandleIfMatching,
 } from "../../services/audioPlaybackService";
 import type { TrashStatusInfo, TrashViewTab } from "../../types";
+import { hasWslSourceSamples } from "../../utils/wslPaths";
 import {
   AUDIFY_STORAGE_KEYS,
   persistNavigationFilters,
@@ -272,6 +273,17 @@ export function createFileOpsSlice(ctx: StoreSliceContext) {
         new Set(sampleIds.filter((id) => Number.isSafeInteger(id) && id > 0))
       );
       if (cleanIds.length === 0) return;
+      const state = get();
+      if (
+        hasWslSourceSamples(
+          cleanIds,
+          [state.allProfileSamples, state.samples],
+          state.libraries
+        )
+      ) {
+        emitNotice("WSL library files cannot be renamed in Audify", "info");
+        return;
+      }
       set({ batchRenameSampleIds: cleanIds });
     },
 

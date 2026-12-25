@@ -1,7 +1,15 @@
 mod scope;
+mod wsl;
+pub(crate) use wsl::canonical_wsl_path;
+pub(crate) use wsl::wsl_path_matches_root;
 pub use scope::{
     collect_profile_layer_dirs, collect_profile_slice_dirs, sanitize_err,
-    validate_audio_path_in_scope, validate_path_in_libraries_or_cache, AuthorizedAudioScope,
+    validate_audio_path_for_read, validate_audio_path_in_scope, validate_wsl_directory_for_read,
+    validate_path_in_libraries_or_cache, AuthorizedAudioScope,
+};
+pub use wsl::{
+    is_safe_indexed_library_dir, is_wsl_unc_path, validate_wsl_audio_in_library,
+    validate_wsl_dir_in_library,
 };
 
 use std::fs;

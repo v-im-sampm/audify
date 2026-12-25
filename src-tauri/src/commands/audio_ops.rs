@@ -6,7 +6,7 @@ use crate::audio::{
 use crate::db::AppState;
 use crate::security::{
     ensure_not_inside_user_dir, ensure_safe_export_dir, has_ntfs_ads_colon,
-    open_directory_in_shell, sanitize_err, validate_audio_path_in_scope,
+    open_directory_in_shell, sanitize_err, validate_audio_path_for_read,
 };
 use rusqlite::{params_from_iter, Connection};
 use std::collections::HashMap;
@@ -159,7 +159,7 @@ pub async fn export_audio_slice(
     tauri::async_runtime::spawn_blocking(move || {
         let (source_path, slices_dir, resolved_preset, resolved_loudness) =
             with_read_conn(&state_owned, |conn| {
-                let src = validate_audio_path_in_scope(conn, &state_owned.user_dir, &file_path)
+                let src = validate_audio_path_for_read(conn, &state_owned.user_dir, &file_path)
                     .map_err(|e| sanitize_err(&state_owned.user_dir, &e))?;
                 let dir = if use_temp_cache {
                     resolve_slice_cache_dir(&state_owned.user_dir)
@@ -213,7 +213,7 @@ pub async fn get_audio_preview_gain(
     let user_dir_err = state.user_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let source_path = with_read_conn(&state_owned, |conn| {
-            validate_audio_path_in_scope(conn, &state_owned.user_dir, &file_path)
+            validate_audio_path_for_read(conn, &state_owned.user_dir, &file_path)
                 .map_err(|e| sanitize_err(&state_owned.user_dir, &e))
         })?;
         Ok(compute_preview_norm_gain(&source_path).unwrap_or(1.0))
@@ -278,7 +278,7 @@ pub async fn transcode_to_pcm_cache(
     let cache_dir = state.user_dir.join("cache").join("playback_fallback");
     tauri::async_runtime::spawn_blocking(move || {
         let source_path = with_read_conn(&state_owned, |conn| {
-            validate_audio_path_in_scope(conn, &state_owned.user_dir, &file_path)
+            validate_audio_path_for_read(conn, &state_owned.user_dir, &file_path)
                 .map_err(|e| sanitize_err(&state_owned.user_dir, &e))
         })?;
         transcode_audio_to_pcm_wav(&source_path, &cache_dir)
@@ -402,7 +402,7 @@ pub async fn get_hires_peaks(
     let user_dir_err = state.user_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let source_path = with_read_conn(&state_owned, |conn| {
-            validate_audio_path_in_scope(conn, &state_owned.user_dir, &file_path)
+            validate_audio_path_for_read(conn, &state_owned.user_dir, &file_path)
                 .map_err(|e| sanitize_err(&state_owned.user_dir, &e))
         })?;
         compute_hires_peaks(&source_path, target_bins.map(|b| b as usize))

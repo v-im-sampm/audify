@@ -9,6 +9,7 @@ import {
 import type { FolderTreeNode } from "../store/types";
 import { FolderDropResult, Library, SubfolderRenameSummary } from "../types";
 import { folderNameFromPath, normalizePathForMatch } from "../utils/format";
+import { isWslLibraryPath } from "../utils/wslPaths";
 
 interface UseFolderTreeDragActionsParams {
   displayLibraries: Library[];
@@ -149,9 +150,15 @@ export function useFolderTreeDragActions({
   const startCreatingSubfolder = useCallback(
     (lib: Library, parentPath: string, depth: number) => {
       if (!enableAdvancedFileOps) return;
-      if (lib.is_read_only) {
+      if (
+        lib.is_read_only ||
+        isWslLibraryPath(lib.path) ||
+        isWslLibraryPath(parentPath)
+      ) {
         setStatusMessage(
-          `Library "${lib.name}" is locked as a Protected Vault in Settings > Advanced`
+          isWslLibraryPath(lib.path) || isWslLibraryPath(parentPath)
+            ? `WSL library "${lib.name}" is read-only in Audify`
+            : `Library "${lib.name}" is locked as a Protected Vault in Settings > Advanced`
         );
         return;
       }
@@ -193,7 +200,9 @@ export function useFolderTreeDragActions({
     }
 
     const firstWritable =
-      displayLibraries.find((l) => !l.is_read_only) || displayLibraries[0];
+      displayLibraries.find(
+        (l) => !l.is_read_only && !isWslLibraryPath(l.path)
+      );
     if (firstWritable) {
       startCreatingSubfolder(firstWritable, firstWritable.path, 0);
     }
@@ -228,9 +237,15 @@ export function useFolderTreeDragActions({
   const startRenamingSubfolder = useCallback(
     (lib: Library, folderPath: string, currentName: string) => {
       if (!enableAdvancedFileOps) return;
-      if (lib.is_read_only) {
+      if (
+        lib.is_read_only ||
+        isWslLibraryPath(lib.path) ||
+        isWslLibraryPath(folderPath)
+      ) {
         setStatusMessage(
-          `Library "${lib.name}" is locked as a Protected Vault in Settings > Advanced`
+          isWslLibraryPath(lib.path) || isWslLibraryPath(folderPath)
+            ? `WSL library "${lib.name}" is read-only in Audify`
+            : `Library "${lib.name}" is locked as a Protected Vault in Settings > Advanced`
         );
         return;
       }
@@ -257,9 +272,15 @@ export function useFolderTreeDragActions({
   const handleImportDialogForFolder = useCallback(
     async (lib: Library, targetFolderPath: string) => {
       if (!enableAdvancedFileOps) return;
-      if (lib.is_read_only) {
+      if (
+        lib.is_read_only ||
+        isWslLibraryPath(lib.path) ||
+        isWslLibraryPath(targetFolderPath)
+      ) {
         setStatusMessage(
-          `Library "${lib.name}" is locked as a Protected Vault in Settings > Advanced`
+          isWslLibraryPath(lib.path) || isWslLibraryPath(targetFolderPath)
+            ? `WSL library "${lib.name}" is read-only in Audify`
+            : `Library "${lib.name}" is locked as a Protected Vault in Settings > Advanced`
         );
         return;
       }

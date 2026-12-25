@@ -8,6 +8,7 @@ import {
   matchesShortcut,
 } from "../utils/shortcuts";
 import { isSlicePreviewSample } from "../utils/slicePreview";
+import { hasWslSourceSamples } from "../utils/wslPaths";
 import {
   isLayersSavedViewActive,
   isSliceTableViewActive,
@@ -327,6 +328,22 @@ export function handleF2RenameShortcut(
     state.setStatusMessage(
       "F2 Rename is disabled in Safe Read-Only Mode (Enable in Settings > Advanced)"
     );
+    return true;
+  }
+  const renameTargetIds =
+    state.selectedSampleIds.length > 0
+      ? state.selectedSampleIds
+      : state.selectedSample
+        ? [state.selectedSample.id]
+        : [];
+  if (
+    hasWslSourceSamples(
+      renameTargetIds,
+      [state.allProfileSamples, state.samples],
+      state.libraries
+    )
+  ) {
+    state.setStatusMessage("WSL library files cannot be renamed in Audify");
     return true;
   }
   if (state.selectedSampleIds.length > 1) {

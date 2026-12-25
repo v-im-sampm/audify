@@ -19,8 +19,12 @@ import {
 } from "lucide-react";
 import { useFolderTreeDragActions } from "../../hooks/useFolderTreeDragActions";
 import { useSampleStore } from "../../store/useSampleStore";
-import { filterVisibleLibraries } from "../../utils/format";
+import {
+  filterVisibleLibraries,
+  normalizePathForMatch,
+} from "../../utils/format";
 import { EMPTY_SAMPLES } from "../../utils/sampleLookup";
+import { isWslLibraryPath } from "../../utils/wslPaths";
 import { FolderTreeRow } from "./FolderTreeRow";
 import {
   buildFolderTreeByLibrary,
@@ -266,6 +270,22 @@ export const FoldersTreeTab: React.FC<FoldersTreeTabProps> = ({
 
   const isAnyDragActive =
     !isReadOnlyScope && (isDraggingInApp || isExternalFileDragActive);
+  const selectedLibrary = folderFilter
+    ? displayLibraries.find((library) => {
+        const normalizedFilter = normalizePathForMatch(folderFilter);
+        const normalizedLibrary = normalizePathForMatch(library.path);
+        return (
+          normalizedFilter === normalizedLibrary ||
+          normalizedFilter.startsWith(`${normalizedLibrary}/`)
+        );
+      })
+    : undefined;
+  const hasWritableFolderTarget = selectedLibrary
+    ? !selectedLibrary.is_read_only && !isWslLibraryPath(selectedLibrary.path)
+    : displayLibraries.some(
+        (library) =>
+          !library.is_read_only && !isWslLibraryPath(library.path)
+      );
 
   return (
     <div className="flex-1 min-h-0 flex flex-col">
@@ -289,7 +309,7 @@ export const FoldersTreeTab: React.FC<FoldersTreeTabProps> = ({
         <div className="flex items-center space-x-1 shrink-0">
           {!isReadOnlyScope &&
             enableAdvancedFileOps &&
-            displayLibraries.length > 0 && (
+            hasWritableFolderTarget && (
               <button
                 type="button"
                 onClick={handleHeaderCreateSubfolder}
@@ -451,12 +471,14 @@ export const FoldersTreeTab: React.FC<FoldersTreeTabProps> = ({
                 row.kind !== "create-input" &&
                 !isReadOnlyScope &&
                 enableAdvancedFileOps &&
-                !row.lib.is_read_only;
+                !row.lib.is_read_only &&
+                !isWslLibraryPath(row.lib.path);
               const isDropHovered =
                 rowCanDrop && isAnyDragActive && dragHoverTarget === rowDropKey;
               const isDropFlashed =
                 row.kind !== "create-input" &&
                 !isReadOnlyScope &&
+                !isWslLibraryPath(row.lib.path) &&
                 dropFlashTarget === rowDropKey;
               const isRenamingThisFolder = Boolean(
                 row.kind === "folder" &&

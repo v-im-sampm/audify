@@ -1,5 +1,5 @@
 use super::NUM_PEAK_BINS;
-use crate::security::{has_ntfs_ads_colon, is_unc_or_network_path};
+use crate::security::{has_ntfs_ads_colon, is_unc_or_network_path, is_wsl_unc_path};
 use lofty::file::AudioFile;
 use lofty::probe::Probe;
 use std::fs::{self, File};
@@ -31,7 +31,7 @@ pub(crate) struct OpenedAudioDecoder {
 /// initializes the Symphonia decoder in one shared place.
 pub(crate) fn open_audio_decoder(path: &Path) -> Result<OpenedAudioDecoder, String> {
     let raw = path.to_string_lossy();
-    if is_unc_or_network_path(&raw) || has_ntfs_ads_colon(&raw) {
+    if (is_unc_or_network_path(&raw) && !is_wsl_unc_path(&raw)) || has_ntfs_ads_colon(&raw) {
         return Err("Network, UNC, and alternate data stream paths are not allowed".to_string());
     }
     crate::security::reject_symlink_ancestors(path)?;
@@ -376,7 +376,7 @@ pub fn compute_bins_from_blocks(blocks: &[(f32, f32)], num_bins: usize) -> Vec<f
 
 pub fn fallback_lofty_props(path: &Path) -> (i64, i64, i64, i64) {
     let raw = path.to_string_lossy();
-    if is_unc_or_network_path(&raw)
+    if (is_unc_or_network_path(&raw) && !is_wsl_unc_path(&raw))
         || has_ntfs_ads_colon(&raw)
         || fs::symlink_metadata(path)
             .map(|m| m.file_type().is_symlink() || !m.is_file())

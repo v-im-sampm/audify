@@ -195,6 +195,12 @@ pub(super) fn minimal_top_level_roots(roots: &BTreeSet<PathBuf>) -> BTreeSet<Pat
     result
 }
 
+pub(super) fn exclude_wsl_roots(roots: &mut BTreeSet<PathBuf>) {
+    if cfg!(windows) {
+        roots.retain(|root| !crate::security::is_wsl_unc_path(&root.to_string_lossy()));
+    }
+}
+
 pub(crate) fn compute_target_folder_scope(
     lib_root: &Path,
     touched_paths: &[PathBuf],
@@ -288,6 +294,22 @@ mod tests {
         ];
         let matched = match_library_root(&roots, Path::new("C:\\Samples\\Packs\\Kicks\\sub.wav"));
         assert_eq!(matched, Some(&PathBuf::from("C:/Samples/Packs/Kicks")));
+    }
+
+    #[test]
+    fn wsl_libraries_are_excluded_from_watcher_roots() {
+        let local = PathBuf::from(r"C:\Samples");
+        let wsl = PathBuf::from(r"\\wsl.localhost\Ubuntu\home\user\Samples");
+        let mut roots = BTreeSet::from([local.clone(), wsl.clone()]);
+
+        exclude_wsl_roots(&mut roots);
+
+        assert!(roots.contains(&local));
+        if cfg!(windows) {
+            assert!(!roots.contains(&wsl));
+        } else {
+            assert!(roots.contains(&wsl));
+        }
     }
 
     #[test]

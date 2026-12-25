@@ -5,7 +5,8 @@ use super::pcm_ops::{
     StreamingWavWriter,
 };
 use crate::security::{
-    display_leaf, has_ntfs_ads_colon, is_unc_or_network_path, normalize_clean_path, sanitize_err,
+    display_leaf, has_ntfs_ads_colon, is_unc_or_network_path, is_wsl_unc_path,
+    normalize_clean_path, sanitize_err,
 };
 use std::collections::VecDeque;
 use std::fs;
@@ -19,7 +20,7 @@ static TRANSCODE_TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 pub(super) fn validate_readable_audio_source(source_path: &Path) -> Result<(), String> {
     let raw = source_path.to_string_lossy();
-    if is_unc_or_network_path(&raw) || has_ntfs_ads_colon(&raw) {
+    if (is_unc_or_network_path(&raw) && !is_wsl_unc_path(&raw)) || has_ntfs_ads_colon(&raw) {
         return Err("Network, UNC, and alternate data stream paths are not allowed".to_string());
     }
     let meta = fs::symlink_metadata(source_path).map_err(|_| {

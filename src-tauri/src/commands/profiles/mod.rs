@@ -5,6 +5,7 @@ mod import_pkg;
 mod import_relations;
 pub(crate) mod path_relink;
 mod slices_and_meta;
+pub(crate) mod wsl_paths;
 
 pub(crate) use archive_pkg::{
     read_profile_backup_summary, write_profile_package_to_path, PROFILE_ARCHIVE_SUFFIXES,

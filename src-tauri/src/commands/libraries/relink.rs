@@ -1,6 +1,8 @@
 use crate::commands::Library;
 use crate::db::{get_active_profile_id, AppState};
-use crate::security::{display_leaf, is_safe_library_dir, normalize_clean_path, sanitize_err};
+use crate::security::{
+    display_leaf, is_safe_indexed_library_dir, is_wsl_unc_path, normalize_clean_path, sanitize_err,
+};
 use rusqlite::{params, Connection};
 use tauri::{AppHandle, State};
 
@@ -36,7 +38,7 @@ pub(crate) fn relink_library_with_conn(
     library_id: i64,
     new_path: &str,
 ) -> Result<(String, Library), String> {
-    let safe_root = is_safe_library_dir(new_path)?;
+    let safe_root = is_safe_indexed_library_dir(new_path)?;
     let norm_new_path = normalize_clean_path(&safe_root.to_string_lossy());
     let new_name = safe_root
         .file_name()
@@ -53,7 +55,7 @@ pub(crate) fn relink_library_with_conn(
         .map_err(|_| "Library not found".to_string())?;
     let norm_old_path = normalize_clean_path(&old_path);
 
-    let duplicate_other: bool = if cfg!(windows) {
+    let duplicate_other: bool = if cfg!(windows) && !is_wsl_unc_path(&norm_new_path) {
         conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM libraries WHERE id != ?1 AND LOWER(path) = LOWER(?2))",
             params![library_id, norm_new_path],
@@ -111,8 +113,9 @@ pub(crate) fn relink_library_with_conn(
         .map_err(|e| format!("Failed to start relink transaction: {}", e))?;
 
     tx.execute(
-        "UPDATE libraries SET path = ?1, name = ?2, last_scanned_at = datetime('now') WHERE id = ?3",
-        params![norm_new_path, new_name, library_id],
+        "UPDATE libraries SET path = ?1, name = ?2, last_scanned_at = datetime('now'),
+                is_read_only = CASE WHEN ?4 THEN 1 ELSE is_read_only END WHERE id = ?3",
+        params![norm_new_path, new_name, library_id, is_wsl_unc_path(&norm_new_path)],
     )
     .map_err(|e| format!("Failed to update library path: {}", e))?;
 
@@ -261,9 +264,11 @@ pub async fn relink_library_folder(
     let state_owned = state.inner().clone();
     let app_clone = app.clone();
     let updated_lib = tauri::async_runtime::spawn_blocking(move || {
-        let safe_root = is_safe_library_dir(&new_path)
+        let safe_root = is_safe_indexed_library_dir(&new_path)
             .map_err(|e| sanitize_err(&state_owned.user_dir, &e))?;
-        crate::security::ensure_not_inside_user_dir(&state_owned.user_dir, &safe_root)?;
+        if !is_wsl_unc_path(&safe_root.to_string_lossy()) {
+            crate::security::ensure_not_inside_user_dir(&state_owned.user_dir, &safe_root)?;
+        }
         let mut conn = state_owned.lock_db();
         let (old_path, updated_lib) = relink_library_with_conn(&mut conn, library_id, &new_path)
             .map_err(|e| sanitize_err(&state_owned.user_dir, &e))?;

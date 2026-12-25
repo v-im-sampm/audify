@@ -70,6 +70,18 @@ pub async fn set_library_read_only(
     tauri::async_runtime::spawn_blocking(move || {
         let conn = state_owned.lock_db();
         let active_id = get_active_profile_id(&conn);
+        if !is_read_only {
+            let path: String = conn
+                .query_row(
+                    "SELECT path FROM libraries WHERE id = ?1",
+                    params![library_id],
+                    |row| row.get(0),
+                )
+                .map_err(|_| "Library not found".to_string())?;
+            if crate::security::is_wsl_unc_path(&path) {
+                return Err("WSL libraries are always read-only".to_string());
+            }
+        }
 
         conn.execute(
             "UPDATE libraries SET is_read_only = ?1 WHERE id = ?2",
@@ -184,7 +196,17 @@ pub(crate) fn remove_library_with_conn(
             params![library_id],
         );
         let trashed_ids: Vec<i64> = trashed_rows.iter().map(|(id, _)| *id).collect();
-        if crate::commands::file_ops::restore_samples_from_trash_with_conn(
+        if removed_path
+            .as_deref()
+            .is_some_and(crate::security::is_wsl_unc_path)
+        {
+            crate::commands::file_ops::empty_audify_trash_with_conn(
+                conn,
+                user_dir,
+                Some(&trashed_ids),
+                true,
+            )?;
+        } else if crate::commands::file_ops::restore_samples_from_trash_with_conn(
             conn,
             user_dir,
             &trashed_ids,
@@ -192,10 +214,7 @@ pub(crate) fn remove_library_with_conn(
         .is_err()
         {
             let _ = crate::commands::file_ops::empty_audify_trash_with_conn(
-                conn,
-                user_dir,
-                Some(&trashed_ids),
-                true,
+                conn, user_dir, Some(&trashed_ids), true,
             );
         }
     }
@@ -246,6 +265,31 @@ mod tests {
     use super::*;
     use crate::db::init_schema_on_conn;
     use crate::security::normalize_clean_path;
+
+    #[cfg(windows)]
+    #[test]
+    fn registering_wsl_library_sets_permanent_read_only_lock() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema_on_conn(&conn).unwrap();
+        let path = r"\\wsl.localhost\Ubuntu\home\me\source\TAKES";
+        let normalized = normalize_clean_path(path);
+        super::sync::prepare_sync_db_state(
+            &conn,
+            Path::new(path),
+            &normalized,
+            &normalized,
+            true,
+        )
+        .unwrap();
+        let locked: bool = conn
+            .query_row(
+                "SELECT is_read_only FROM libraries WHERE path = ?1",
+                params![normalized],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(locked);
+    }
 
     #[test]
     fn relink_library_preserves_sample_ids_favorites_collections_tags_and_bpm_key() {

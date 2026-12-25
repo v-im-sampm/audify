@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SidebarTab } from "../store/types";
 import { useSampleStore } from "../store/useSampleStore";
+import { isWslLibraryPath, isWslSourceSample } from "../utils/wslPaths";
 
 const SWITCHABLE_SIDEBAR_TABS: ReadonlySet<SidebarTab> = new Set([
   "folders",
@@ -244,6 +245,14 @@ export function useLeftSidebarDragDrop({
 
       if (targetKey === "trash") {
         if (state.enableAdvancedFileOps) {
+          if (
+            dragged.some((sample) =>
+              isWslSourceSample(sample, state.libraries)
+            )
+          ) {
+            state.setStatusMessage("WSL library files cannot be moved to Trash");
+            return;
+          }
           await state.requestMoveSamplesToTrash(dragged.map((s) => s.id));
         }
         return;
@@ -257,6 +266,15 @@ export function useLeftSidebarDragDrop({
         const libId = parseInt(rest.slice(0, sepIdx), 10);
         const folderPath = rest.slice(sepIdx + 1);
         if (Number.isNaN(libId) || !folderPath) return;
+        const targetLibrary = state.libraries.find((lib) => lib.id === libId);
+        if (
+          dragged.some((sample) => isWslSourceSample(sample, state.libraries)) ||
+          isWslLibraryPath(folderPath) ||
+          isWslLibraryPath(targetLibrary?.path ?? "")
+        ) {
+          state.setStatusMessage("WSL libraries are read-only in Audify");
+          return;
+        }
         await state.moveSamplesToFolder(
           dragged.map((s) => s.id),
           libId,

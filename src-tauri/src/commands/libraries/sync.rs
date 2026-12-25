@@ -9,7 +9,7 @@ use crate::scanner::{
     parse_rules_from_settings, path_lookup_key, scan_directory_in_batches,
     scan_directory_with_progress, ExistingFileMeta, ScanProgressPayload, DEFAULT_SCAN_BATCH_SIZE,
 };
-use crate::security::ensure_not_inside_user_dir;
+use crate::security::{ensure_not_inside_user_dir, is_wsl_unc_path};
 use rusqlite::{params, Connection};
 use std::collections::HashMap;
 use std::path::Path;
@@ -45,7 +45,8 @@ pub(super) fn prepare_sync_db_state(
         .to_string();
 
     // Prevent case-duplicate libraries on Windows by looking up LOWER(path) first.
-    let existing_lib: Option<(i64, String)> = if cfg!(windows) {
+    let wsl_library = is_wsl_unc_path(norm_lib_path);
+    let existing_lib: Option<(i64, String)> = if cfg!(windows) && !wsl_library {
         conn.query_row(
             "SELECT id, path FROM libraries WHERE LOWER(path) = LOWER(?1) LIMIT 1",
             params![norm_lib_path],
@@ -63,8 +64,9 @@ pub(super) fn prepare_sync_db_state(
 
     let lib_id = if let Some((existing_id, old_path)) = existing_lib {
         conn.execute(
-            "UPDATE libraries SET path = ?1, name = ?2, last_scanned_at = datetime('now') WHERE id = ?3",
-            params![norm_lib_path, lib_name, existing_id],
+            "UPDATE libraries SET path = ?1, name = ?2, last_scanned_at = datetime('now'),
+                    is_read_only = CASE WHEN ?4 THEN 1 ELSE is_read_only END WHERE id = ?3",
+            params![norm_lib_path, lib_name, existing_id, wsl_library],
         )
         .map_err(|e| format!("Failed to update library: {}", e))?;
         let _ = old_path;
@@ -74,12 +76,13 @@ pub(super) fn prepare_sync_db_state(
         return Ok(None);
     } else {
         conn.execute(
-            "INSERT INTO libraries (path, name, last_scanned_at, is_global)
-             VALUES (?1, ?2, datetime('now'), 1)
+            "INSERT INTO libraries (path, name, last_scanned_at, is_global, is_read_only)
+             VALUES (?1, ?2, datetime('now'), 1, ?3)
              ON CONFLICT(path) DO UPDATE SET
                 name = excluded.name,
+                is_read_only = CASE WHEN excluded.is_read_only THEN 1 ELSE libraries.is_read_only END,
                 last_scanned_at = datetime('now')",
-            params![norm_lib_path, lib_name],
+            params![norm_lib_path, lib_name, wsl_library],
         )
         .map_err(|e| format!("Failed to upsert library: {}", e))?;
         conn.query_row(
@@ -112,30 +115,43 @@ pub(super) fn prepare_sync_db_state(
         .replace('%', "\\%")
         .replace('_', "\\_");
     let like_pattern = format!("{}/%", escaped_prefix);
+    let scan_prefix_with_slash = format!("{}/", norm_scan_prefix);
 
     let mut existing: HashMap<String, ExistingSampleEntry> = HashMap::new();
     let mut stmt = conn
-        .prepare(
-            "SELECT id, file_path, file_size, file_modified_at
-             FROM samples
-             WHERE library_id = ?1
-               AND COALESCE(is_trashed, 0) = 0
-               AND (LOWER(file_path) = LOWER(?2) OR LOWER(file_path) LIKE LOWER(?3) ESCAPE '\\')",
-        )
+        .prepare(if wsl_library {
+            "SELECT id, file_path, file_size, file_modified_at FROM samples
+             WHERE library_id = ?1 AND COALESCE(is_trashed, 0) = 0"
+        } else {
+            "SELECT id, file_path, file_size, file_modified_at FROM samples
+             WHERE library_id = ?1 AND COALESCE(is_trashed, 0) = 0
+               AND (LOWER(file_path) = LOWER(?2) OR LOWER(file_path) LIKE LOWER(?3) ESCAPE '\\')"
+        })
         .map_err(|e| format!("Failed to query existing samples in scope: {}", e))?;
 
-    let rows = stmt
-        .query_map(params![lib_id, norm_scan_prefix, like_pattern], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, Option<i64>>(3)?,
-            ))
-        })
-        .map_err(|e| format!("Failed to read existing samples in scope: {}", e))?;
+    let mut rows = if wsl_library {
+        stmt.query(params![lib_id])
+    } else {
+        stmt.query(params![lib_id, norm_scan_prefix, like_pattern])
+    }
+    .map_err(|e| format!("Failed to read existing samples in scope: {}", e))?;
 
-    for (id, fp, fs, fma) in rows.flatten() {
+    while let Some(row) = rows
+        .next()
+        .map_err(|e| format!("Failed to read existing sample row: {}", e))?
+    {
+        let (id, fp, fs, fma): (i64, String, i64, Option<i64>) = (
+            row.get(0).map_err(|e| e.to_string())?,
+            row.get(1).map_err(|e| e.to_string())?,
+            row.get(2).map_err(|e| e.to_string())?,
+            row.get(3).map_err(|e| e.to_string())?,
+        );
+        if wsl_library
+            && fp != norm_scan_prefix
+            && !fp.starts_with(&scan_prefix_with_slash)
+        {
+            continue;
+        }
         existing.insert(
             path_lookup_key(&fp),
             ExistingSampleEntry {
@@ -198,7 +214,7 @@ pub(crate) fn sync_library_with_conn_and_status(
         &rules,
         &categories,
         |_| {},
-    );
+    )?;
 
     commit_synced_samples_with_status(
         conn,
@@ -233,7 +249,9 @@ pub(crate) async fn run_incremental_sync_owned(
     tauri::async_runtime::spawn_blocking(move || {
         let (safe_root, norm_lib_path, scan_dir, norm_scan_prefix) =
             validate_and_resolve_scan_paths(&library_path, target_folder.as_deref())?;
-        ensure_not_inside_user_dir(&state_owned.user_dir, &safe_root)?;
+        if !is_wsl_unc_path(&safe_root.to_string_lossy()) {
+            ensure_not_inside_user_dir(&state_owned.user_dir, &safe_root)?;
+        }
 
         let prepared = {
             let conn = state_owned.lock_db();

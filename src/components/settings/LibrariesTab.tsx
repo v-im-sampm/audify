@@ -8,6 +8,7 @@ import {
   Unlock,
 } from "lucide-react";
 import { useSampleStore } from "../../store/useSampleStore";
+import { isWslLibraryPath } from "../../utils/wslPaths";
 import { InlineConfirmRowBar } from "../common/InlineConfirmDeleteButton";
 import { ToggleRow } from "./ToggleRow";
 
@@ -39,7 +40,10 @@ export const LibrariesTab: React.FC = () => {
     (sum, l) => sum + (l.sample_count || 0),
     0
   );
-  const protectedVaultCount = libraries.filter((l) => l.is_read_only).length;
+  const protectedVaultCount = libraries.filter(
+    (library) =>
+      library.is_read_only || isWslLibraryPath(library.path)
+  ).length;
 
   return (
     <div className="flex flex-col gap-3 min-h-0">
@@ -80,6 +84,7 @@ export const LibrariesTab: React.FC = () => {
             libraries.map((lib) => {
               const isGlobal = lib.is_global !== false;
               const isAssigned = lib.assigned_to_profile !== false;
+              const isWslLibrary = isWslLibraryPath(lib.path);
               const isConfirmingRemove = confirmRemoveLibId === lib.id;
 
               return (
@@ -121,12 +126,16 @@ export const LibrariesTab: React.FC = () => {
                           <span className="md:hidden font-mono tabular-nums text-[10px] text-fg-3 shrink-0">
                             ({lib.sample_count.toLocaleString()})
                           </span>
-                          {lib.is_read_only && (
+                          {(lib.is_read_only || isWslLibrary) && (
                             <span
                               className="text-[9.5px] font-mono px-1.5 py-0.2 rounded-xs bg-accent-soft border border-accent/45 text-accent-fg font-semibold shrink-0"
-                              title="Protected Read-Only Vault: F2 Rename and Trash are blocked for this library"
+                              title={
+                                isWslLibrary
+                                  ? "WSL source is read-only; local metadata edits and rescans remain available"
+                                  : "Protected Read-Only Vault: F2 Rename and Trash are blocked for this library"
+                              }
                             >
-                              PROTECTED
+                              {isWslLibrary ? "WSL READ-ONLY" : "PROTECTED"}
                             </span>
                           )}
                         </div>
@@ -191,16 +200,23 @@ export const LibrariesTab: React.FC = () => {
                       <div className="flex items-center justify-end space-x-1 shrink-0">
                         <button
                           type="button"
+                          disabled={isWslLibrary}
                           onClick={() =>
                             void setLibraryReadOnly(lib.id, !lib.is_read_only)
                           }
-                          className={`w-[22px] h-[22px] border rounded-xs shrink-0 flex items-center justify-center transition-colors cursor-pointer ${
-                            lib.is_read_only
-                              ? "bg-accent-soft border-accent/50 text-accent-fg hover:bg-accent/20"
-                              : "bg-surface-2 hover:bg-surface-3 hover:border-accent border-line text-fg-2 hover:text-fg"
+                          className={`w-[22px] h-[22px] border rounded-xs shrink-0 flex items-center justify-center transition-colors ${
+                            isWslLibrary
+                              ? "opacity-50 cursor-not-allowed bg-surface-2 border-line text-fg-3"
+                              : `cursor-pointer ${
+                                  lib.is_read_only
+                                    ? "bg-accent-soft border-accent/50 text-accent-fg hover:bg-accent/20"
+                                    : "bg-surface-2 hover:bg-surface-3 hover:border-accent border-line text-fg-2 hover:text-fg"
+                                }`
                           }`}
                           title={
-                            lib.is_read_only
+                            isWslLibrary
+                              ? "WSL libraries stay read-only; SQLite metadata edits and rescans remain available"
+                              : lib.is_read_only
                               ? "Protected Read-Only Vault (F2 Rename & Trash blocked) — Click to unlock"
                               : "Lock as Protected Read-Only Vault (blocks F2 Rename & Trash)"
                           }

@@ -1,5 +1,6 @@
 use super::path_guards::{
-    display_leaf, has_ntfs_ads_colon, is_unc_or_network_path, strip_verbatim_prefix,
+    display_leaf, has_ntfs_ads_colon, is_unc_or_network_path, is_wsl_unc_path,
+    strip_verbatim_prefix,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -83,10 +84,12 @@ pub fn reveal_file_in_explorer(file_path: &Path) -> Result<(), String> {
     }
 
     let raw = file_path.to_string_lossy();
-    if is_unc_or_network_path(&raw) {
+    if is_unc_or_network_path(&raw) && !is_wsl_unc_path(&raw) {
         return Err("Network and UNC paths are not allowed".to_string());
     }
-    super::path_guards::reject_symlink_ancestors(file_path)?;
+    if !is_wsl_unc_path(&raw) {
+        super::path_guards::reject_symlink_ancestors(file_path)?;
+    }
     let sym = fs::symlink_metadata(file_path)
         .map_err(|_| format!("File does not exist: {}", display_leaf(file_path)))?;
     if sym.file_type().is_symlink() {
@@ -94,10 +97,16 @@ pub fn reveal_file_in_explorer(file_path: &Path) -> Result<(), String> {
     }
     let canon = fs::canonicalize(file_path)
         .map_err(|_| format!("File does not exist or cannot be accessed: {}", display_leaf(file_path)))?;
-    if is_unc_or_network_path(&canon.to_string_lossy()) {
+    if is_unc_or_network_path(&canon.to_string_lossy())
+        && !is_wsl_unc_path(&canon.to_string_lossy())
+    {
         return Err("Network and UNC paths are not allowed".to_string());
     }
-    let clean = strip_verbatim_prefix(&canon);
+    let clean = if is_wsl_unc_path(&raw) {
+        super::path_guards::canonical_wsl_path(file_path)?
+    } else {
+        strip_verbatim_prefix(&canon)
+    };
     let win_str = clean.to_string_lossy().replace('/', "\\");
     let wide: Vec<u16> = std::ffi::OsStr::new(&win_str)
         .encode_wide()
@@ -178,10 +187,12 @@ pub fn open_directory_in_shell(dir_path: &Path) -> Result<(), String> {
     const SW_SHOWNORMAL: i32 = 1;
 
     let raw = dir_path.to_string_lossy();
-    if is_unc_or_network_path(&raw) {
+    if is_unc_or_network_path(&raw) && !is_wsl_unc_path(&raw) {
         return Err("Network and UNC paths are not allowed".to_string());
     }
-    super::path_guards::reject_symlink_ancestors(dir_path)?;
+    if !is_wsl_unc_path(&raw) {
+        super::path_guards::reject_symlink_ancestors(dir_path)?;
+    }
     let sym = fs::symlink_metadata(dir_path)
         .map_err(|_| format!("Directory does not exist: {}", display_leaf(dir_path)))?;
     if sym.file_type().is_symlink() {
@@ -189,14 +200,20 @@ pub fn open_directory_in_shell(dir_path: &Path) -> Result<(), String> {
     }
     let canon = fs::canonicalize(dir_path)
         .map_err(|_| format!("Directory does not exist or cannot be accessed: {}", display_leaf(dir_path)))?;
-    if is_unc_or_network_path(&canon.to_string_lossy()) {
+    if is_unc_or_network_path(&canon.to_string_lossy())
+        && !is_wsl_unc_path(&canon.to_string_lossy())
+    {
         return Err("Network and UNC paths are not allowed".to_string());
     }
     if !canon.is_dir() {
         return Err(format!("Path is not a directory: {}", display_leaf(dir_path)));
     }
 
-    let clean = strip_verbatim_prefix(&canon);
+    let clean = if is_wsl_unc_path(&raw) {
+        super::path_guards::canonical_wsl_path(dir_path)?
+    } else {
+        strip_verbatim_prefix(&canon)
+    };
     let win_str = clean.to_string_lossy().replace('/', "\\");
     let verb_wide: Vec<u16> = std::ffi::OsStr::new("open")
         .encode_wide()

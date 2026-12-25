@@ -1,4 +1,6 @@
 mod auto_tag;
+mod decode;
+mod wsl;
 pub mod ucs_rules;
 
 pub use auto_tag::match_auto_tags;
@@ -15,11 +17,9 @@ pub use crate::audio::{
 };
 use crate::db::{AutoTagCategoryConfig, AutoTagRule};
 use crate::security::{is_unc_or_network_path, normalize_clean_path};
-use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use walkdir::WalkDir;
 
 pub const SUPPORTED_EXTENSIONS: &[&str] =
@@ -94,6 +94,9 @@ pub fn metadata_modified_ms(meta: &std::fs::Metadata) -> Option<i64> {
 pub fn path_lookup_key(path: &str) -> String {
     let norm = normalize_clean_path(path);
     if cfg!(windows) {
+        if crate::security::is_wsl_unc_path(path) {
+            return wsl::canonical_lookup_key(&norm);
+        }
         norm.to_lowercase()
     } else {
         norm
@@ -183,73 +186,99 @@ where
     let mut seen_paths: HashSet<String> = HashSet::new();
     let mut mtime_backfills: Vec<(String, i64)> = Vec::new();
 
-    for entry in WalkDir::new(scan_root)
-        .follow_links(false)
-        .into_iter()
-        .filter_entry(|e| {
-            !e.file_name()
-                .to_string_lossy()
-                .eq_ignore_ascii_case(".audify_trash")
-        })
-        .filter_map(|e| e.ok())
+    let is_wsl_scan = cfg!(windows) && crate::security::is_wsl_unc_path(library_path);
+    let is_wsl_scan_root = cfg!(windows)
+        && crate::security::is_wsl_unc_path(&scan_root.to_string_lossy());
+    if is_wsl_scan != is_wsl_scan_root
+        || (is_unc_or_network_path(library_path) && !is_wsl_scan)
+        || (is_unc_or_network_path(&scan_root.to_string_lossy()) && !is_wsl_scan_root)
     {
-        if !entry.file_type().is_file() {
-            continue;
-        }
-        let path = entry.path();
-        let raw_str = path.to_string_lossy();
-        if is_unc_or_network_path(&raw_str) {
-            continue;
-        }
-        let path_str = normalize_clean_path(&raw_str);
-        let lower_path = path_str.to_lowercase();
-        if lower_path.contains("program files")
-            || lower_path.contains("windows/system32")
-            || lower_path.contains("/.audify_trash/")
-        {
-            continue;
-        }
+        return Err("Network library paths are not supported".to_string());
+    }
 
-        let ext = match path.extension().and_then(|e| e.to_str()) {
-            Some(e) => e.to_lowercase(),
-            None => continue,
-        };
+    let mut consider_file =
+        |path: PathBuf, path_str: String, file_size: i64, file_modified_at: Option<i64>| {
+            let lower_path = path_str.to_lowercase();
+            if lower_path.contains("program files")
+                || lower_path.contains("windows/system32")
+                || lower_path.contains("/.audify_trash/")
+            {
+                return;
+            }
 
-        if !SUPPORTED_EXTENSIONS.contains(&ext.as_str()) {
-            continue;
-        }
+            let ext = match path.extension().and_then(|e| e.to_str()) {
+                Some(e) => e.to_lowercase(),
+                None => return,
+            };
 
-        let meta_opt = entry.metadata().ok();
-        let file_size = meta_opt.as_ref().map(|m| m.len() as i64).unwrap_or(0);
-        let file_modified_at = meta_opt.as_ref().and_then(metadata_modified_ms);
-        seen_paths.insert(path_str.clone());
+            if !SUPPORTED_EXTENSIONS.contains(&ext.as_str()) {
+                return;
+            }
 
-        if !force_rebuild {
-            let lookup_key = path_lookup_key(&path_str);
-            if let Some(old_meta) = existing_files.get(&lookup_key) {
-                if old_meta.file_size == file_size {
-                    match (old_meta.file_modified_at, file_modified_at) {
-                        (Some(old_ms), Some(disk_ms)) if old_ms == disk_ms => continue,
-                        (Some(_), None) | (None, None) => continue,
-                        (None, Some(disk_ms)) => {
-                            mtime_backfills.push((lookup_key, disk_ms));
-                            continue;
-                        }
-                        (Some(_), Some(_)) => {
-                            // External edit kept identical byte length: fall through to re-scan.
+            seen_paths.insert(path_str.clone());
+
+            if !force_rebuild {
+                let lookup_key = path_lookup_key(&path_str);
+                if let Some(old_meta) = existing_files.get(&lookup_key) {
+                    if old_meta.file_size == file_size {
+                        match (old_meta.file_modified_at, file_modified_at) {
+                            (Some(old_ms), Some(disk_ms)) if old_ms == disk_ms => return,
+                            (Some(_), None) | (None, None) => return,
+                            (None, Some(disk_ms)) => {
+                                mtime_backfills.push((lookup_key, disk_ms));
+                                return;
+                            }
+                            (Some(_), Some(_)) => {
+                                // External edit kept identical byte length: fall through to re-scan.
+                            }
                         }
                     }
                 }
             }
+
+            audio_files.push((path, path_str, file_size, file_modified_at));
+        };
+
+    if is_wsl_scan {
+        for file in wsl::collect_audio_files(Path::new(library_path), scan_root)? {
+            consider_file(
+                file.path,
+                file.path_str,
+                file.file_size,
+                file.file_modified_at,
+            );
         }
-
-        audio_files.push((path.to_path_buf(), path_str, file_size, file_modified_at));
+    } else {
+        for entry in WalkDir::new(scan_root)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|e| {
+                !e.file_name()
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(".audify_trash")
+            })
+            .filter_map(|e| e.ok())
+        {
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let path = entry.path();
+            let raw_str = path.to_string_lossy();
+            if is_unc_or_network_path(&raw_str) {
+                continue;
+            }
+            let path_str = normalize_clean_path(&raw_str);
+            let meta_opt = entry.metadata().ok();
+            let file_size = meta_opt.as_ref().map(|m| m.len() as i64).unwrap_or(0);
+            let file_modified_at = meta_opt.as_ref().and_then(metadata_modified_ms);
+            consider_file(path.to_path_buf(), path_str, file_size, file_modified_at);
+        }
     }
-
-    on_walk_complete(&seen_paths)?;
+    drop(consider_file);
 
     let total = audio_files.len();
     if total == 0 {
+        on_walk_complete(&seen_paths)?;
         on_progress(ScanProgressPayload {
             library_path: library_path.to_string(),
             processed: 0,
@@ -267,84 +296,42 @@ where
     let processed_counter = AtomicUsize::new(0);
     let chunk_size = batch_size.max(1);
 
-    for chunk in audio_files.chunks(chunk_size) {
-        let batch_samples: Vec<ScannedSample> = chunk
-            .par_iter()
-            .map(|(path, path_str, file_size, file_modified_at)| {
-                let file_name = path
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or("unknown")
-                    .to_string();
-                let extension = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .unwrap_or("")
-                    .to_lowercase();
-
-                let (duration_ms, sample_rate, channels, bit_depth, peaks_json) =
-                    match decode_audio_and_peaks(path) {
-                        Some(res) => res,
-                        None => {
-                            let (d, sr, ch, bd) = fallback_lofty_props(path);
-                            (d, sr, ch, bd, "[]".to_string())
-                        }
-                    };
-
-                let is_loop = detect_is_loop(&file_name, path_str, duration_ms);
-                let (meta, fast_bpm_key) = crate::audio::extract_embedded_meta_and_bpm_key(
-                    Some(path),
-                    &file_name,
-                    path_str,
-                );
-                let auto_tags = match_auto_tags(
-                    path_str,
-                    &file_name,
-                    duration_ms,
-                    is_loop,
-                    rules,
-                    categories,
-                );
-
-                let done = processed_counter.fetch_add(1, Ordering::Relaxed) + 1;
-                if done == 1 || done == total || done.is_multiple_of(15) {
-                    let pct = ((done as f64 / total as f64) * 100.0).clamp(0.0, 100.0);
-                    on_progress(ScanProgressPayload {
-                        library_path: library_path.to_string(),
-                        processed: done,
-                        total,
-                        percentage: pct,
-                        current_file: file_name.clone(),
-                    });
-                }
-
-                ScannedSample {
-                    file_path: path_str.clone(),
-                    file_name,
-                    extension,
-                    duration_ms,
-                    sample_rate,
-                    channels,
-                    bit_depth,
-                    file_size: *file_size,
-                    file_modified_at: *file_modified_at,
-                    is_loop,
-                    genre: meta.genre,
-                    artist: meta.artist,
-                    album: meta.album,
-                    year: meta.year,
-                    bpm: fast_bpm_key.bpm,
-                    musical_key: fast_bpm_key.musical_key,
-                    camelot_key: fast_bpm_key.camelot_key,
-                    peaks_json,
-                    auto_tags,
-                    genre_mood_tags: meta.genre_mood_tags,
-                }
-            })
-            .collect();
-
-        if !batch_samples.is_empty() {
-            on_batch(batch_samples)?;
+    if is_wsl_scan {
+        let mut staged_batches = Vec::new();
+        for chunk in audio_files.chunks(chunk_size) {
+            staged_batches.push(decode::decode_audio_chunk(
+                library_path,
+                chunk,
+                total,
+                &processed_counter,
+                &on_progress,
+                rules,
+                categories,
+                true,
+            )?);
+        }
+        on_walk_complete(&seen_paths)?;
+        for batch in staged_batches {
+            if !batch.is_empty() {
+                on_batch(batch)?;
+            }
+        }
+    } else {
+        on_walk_complete(&seen_paths)?;
+        for chunk in audio_files.chunks(chunk_size) {
+            let batch = decode::decode_audio_chunk(
+                library_path,
+                chunk,
+                total,
+                &processed_counter,
+                &on_progress,
+                rules,
+                categories,
+                false,
+            )?;
+            if !batch.is_empty() {
+                on_batch(batch)?;
+            }
         }
     }
 
@@ -355,6 +342,7 @@ where
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn scan_directory_with_progress<F>(
     library_path: &str,
     scan_root: &Path,
@@ -363,7 +351,7 @@ pub fn scan_directory_with_progress<F>(
     rules: &[AutoTagRule],
     categories: &HashMap<String, AutoTagCategoryConfig>,
     on_progress: F,
-) -> DirectoryScanOutput
+) -> Result<DirectoryScanOutput, String>
 where
     F: Fn(ScanProgressPayload) + Sync,
 {
@@ -383,17 +371,13 @@ where
             Ok(())
         },
     )
-    .unwrap_or_else(|_| DirectoryScanSummary {
-        seen_paths: HashSet::new(),
-        mtime_backfills: Vec::new(),
-        total_scanned: 0,
-    });
+    ?;
 
-    DirectoryScanOutput {
+    Ok(DirectoryScanOutput {
         scanned_samples: scanned,
         seen_paths: summary.seen_paths,
         mtime_backfills: summary.mtime_backfills,
-    }
+    })
 }
 
 #[cfg(test)]

@@ -8,6 +8,7 @@ import type { SidebarTab } from "../store/types";
 import { useSampleStore } from "../store/useSampleStore";
 import { isOsDragCurrentlyInFlight } from "../utils/drag";
 import { filterVisibleLibraries, normalizePathForMatch } from "../utils/format";
+import { isWslLibraryPath } from "../utils/wslPaths";
 
 interface UseExternalFolderDropParams {
   enableAdvancedFileOps: boolean;
@@ -260,7 +261,7 @@ export function useExternalFolderDrop({
         for (const lib of filterVisibleLibraries(state.libraries)) {
           const normLib = normalizePathForMatch(lib.path);
           if (normFilter === normLib || normFilter.startsWith(`${normLib}/`)) {
-            if (!lib.is_read_only) {
+            if (!lib.is_read_only && !isWslLibraryPath(lib.path)) {
               targetLibId = lib.id;
               targetFolderPath = state.folderFilter;
             }
@@ -269,7 +270,7 @@ export function useExternalFolderDrop({
         }
       } else {
         const writableLibs = filterVisibleLibraries(state.libraries).filter(
-          (l) => !l.is_read_only
+          (l) => !l.is_read_only && !isWslLibraryPath(l.path)
         );
         if (writableLibs.length === 1) {
           targetLibId = writableLibs[0].id;
@@ -281,6 +282,16 @@ export function useExternalFolderDrop({
         state.setStatusMessage(
           "Drop audio files directly onto a target folder in the Folders sidebar"
         );
+        return;
+      }
+      const targetLibrary = state.libraries.find(
+        (library) => library.id === targetLibId
+      );
+      if (
+        isWslLibraryPath(targetFolderPath) ||
+        isWslLibraryPath(targetLibrary?.path ?? "")
+      ) {
+        state.setStatusMessage("WSL libraries are read-only in Audify");
         return;
       }
 

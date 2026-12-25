@@ -177,6 +177,8 @@
   Detect redundant files across a single library or your whole profile using **Exact Hash** (byte-identical clones) or **Similar Audio** (acoustic/waveform near-duplicates with adjustable similarity thresholds), backed by smart keep suggestions and read-only library protection.
 - **File Operations & Non-Destructive Trash Vault**
   Manage files directly on disk with the **Batch Rename Studio** (`F2`), physical folder actions, and optional **Read-Only Library** locks. Deleted samples and slices move to a managed **Trash Vault** with atomic Undo/Redo (`Ctrl+Z` / `Ctrl+Y`) that restores all tags, genres, favorites, and collections intact.
+- **Windows WSL Libraries**
+  Select a specific audio folder under `\\wsl.localhost\<distro>\...` or `\\wsl$\<distro>\...` with **Add Folder** to index and play its samples. WSL sources are read-only in Audify: rescan manually, edit catalog tags locally, and export or drag local copies without changing source files. If the distro is unavailable, indexed samples remain visible until a successful rescan.
 - **Licenses & Attribution Credits**
   Map libraries or subfolders to license tiers (*CC-BY 4.0*, *Epidemic*, *Artlist*, *Custom*) using tokenized attribution templates (`{title}`, `{artist}`, `{file_name}`, `{folder}`), and press `Ctrl+Shift+C` to copy formatted credits for selected tracks or your Session Bin.
 

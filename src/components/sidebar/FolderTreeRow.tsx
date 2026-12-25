@@ -5,6 +5,7 @@ import { normalizeTreeKey } from "./folderTreeBuilder";
 import type { FlatFolderRow } from "./folderTreeFlatten";
 import type { SidebarFolderContextMenuState } from "./SidebarFolderContextMenu";
 import { getSidebarTreeIndentPx, SidebarTreeRow } from "./SidebarTreeRow";
+import { isWslLibraryPath } from "../../utils/wslPaths";
 
 interface FolderTreeRowProps {
   row: FlatFolderRow;
@@ -166,7 +167,12 @@ export const FolderTreeRow: React.FC<FolderTreeRowProps> = React.memo(({
       isSubfolderSelected,
     } = row;
     const dropKey = `folder:${lib.id}:${lib.path}`;
-    const canDropHere = !readOnlyScope && enableAdvancedFileOps && !lib.is_read_only;
+    const isWslLibrary = isWslLibraryPath(lib.path);
+    const canDropHere =
+      !readOnlyScope &&
+      enableAdvancedFileOps &&
+      !lib.is_read_only &&
+      !isWslLibrary;
 
     return (
       <SidebarTreeRow
@@ -199,10 +205,14 @@ export const FolderTreeRow: React.FC<FolderTreeRowProps> = React.memo(({
           readOnlyScope ? undefined : (
           <>
             {enableAdvancedFileOps &&
-              (lib.is_read_only ? (
+              (lib.is_read_only || isWslLibrary ? (
                 <span
                   className="w-[18px] h-[18px] flex items-center justify-center text-warn shrink-0"
-                  title="Protected Read-Only Library Vault"
+                  title={
+                    isWslLibrary
+                      ? "WSL library is read-only in Audify"
+                      : "Protected Read-Only Library Vault"
+                  }
                 >
                   <Lock className="w-3 h-3" />
                 </span>
@@ -268,10 +278,10 @@ export const FolderTreeRow: React.FC<FolderTreeRowProps> = React.memo(({
                   primaryCopyPath: lib.path,
                   onSyncFolder: () => void syncFolderIncremental(lib.path),
                   isReadOnlyVault: Boolean(lib.is_read_only),
-                  onCreateSubfolder: enableAdvancedFileOps
+                  onCreateSubfolder: enableAdvancedFileOps && !isWslLibrary
                     ? () => startCreatingSubfolder(lib, lib.path, 0)
                     : undefined,
-                  onImportAudioFiles: enableAdvancedFileOps
+                  onImportAudioFiles: enableAdvancedFileOps && !isWslLibrary
                     ? () => void handleImportDialogForFolder(lib, lib.path)
                     : undefined,
                   onOpenSettings: () => setSettingsOpen(true, "libraries"),
@@ -296,7 +306,12 @@ export const FolderTreeRow: React.FC<FolderTreeRowProps> = React.memo(({
   const hasChildren = node.children.length > 0;
   const nodeLower = normalizeTreeKey(node.fullPath);
   const dropKey = `folder:${lib.id}:${node.fullPath}`;
-  const canDropHere = !readOnlyScope && enableAdvancedFileOps && !lib.is_read_only;
+  const isWslLibrary = isWslLibraryPath(lib.path);
+  const canDropHere =
+    !readOnlyScope &&
+    enableAdvancedFileOps &&
+    !lib.is_read_only &&
+    !isWslLibrary;
 
   return (
     <SidebarTreeRow
@@ -367,7 +382,9 @@ export const FolderTreeRow: React.FC<FolderTreeRowProps> = React.memo(({
       actions={
         !readOnlyScope && !isRenamingThisFolder ? (
           <>
-            {enableAdvancedFileOps && !lib.is_read_only && (
+            {enableAdvancedFileOps &&
+              !lib.is_read_only &&
+              !isWslLibrary && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -432,16 +449,16 @@ export const FolderTreeRow: React.FC<FolderTreeRowProps> = React.memo(({
                 primaryCopyPath: node.fullPath,
                 onSyncFolder: () => void syncFolderIncremental(lib.path, node.fullPath),
                 isReadOnlyVault: Boolean(lib.is_read_only),
-                onCreateSubfolder: enableAdvancedFileOps
+                onCreateSubfolder: enableAdvancedFileOps && !isWslLibrary
                   ? () => startCreatingSubfolder(lib, node.fullPath, node.depth + 1)
                   : undefined,
-                onImportAudioFiles: enableAdvancedFileOps
+                onImportAudioFiles: enableAdvancedFileOps && !isWslLibrary
                   ? () => void handleImportDialogForFolder(lib, node.fullPath)
                   : undefined,
-                onRenameSubfolder: enableAdvancedFileOps
+                onRenameSubfolder: enableAdvancedFileOps && !isWslLibrary
                   ? () => startRenamingSubfolder(lib, node.fullPath, node.name)
                   : undefined,
-                onTrashSubfolder: enableAdvancedFileOps
+                onTrashSubfolder: enableAdvancedFileOps && !isWslLibrary
                   ? () =>
                       void requestTrashSubfolder(
                         lib.id,

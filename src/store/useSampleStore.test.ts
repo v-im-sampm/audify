@@ -79,6 +79,31 @@ describe("useSampleStore architecture & race guards", () => {
     });
   });
 
+  it("does not open physical rename UI for samples in WSL libraries", () => {
+    const wslSample = makeSample(7, {
+      file_path: "\\\\wsl.localhost\\Ubuntu\\home\\audio\\sample.wav",
+      folder_path: "\\\\wsl.localhost\\Ubuntu\\home\\audio",
+    });
+    useSampleStore.setState({
+      enableAdvancedFileOps: true,
+      libraries: [
+        {
+          id: 1,
+          path: "\\\\wsl.localhost\\Ubuntu\\home\\audio",
+          name: "Ubuntu Audio",
+          last_scanned_at: "",
+          sample_count: 1,
+        },
+      ],
+      allProfileSamples: [wslSample],
+      samples: [wslSample],
+    });
+
+    useSampleStore.getState().openBatchRenameModal([wslSample.id]);
+
+    expect(useSampleStore.getState().batchRenameSampleIds).toBeNull();
+  });
+
   it("discards stale async Collection query when user immediately clicks All Files (unified query epoch)", async () => {
     const allItems = [
       makeSample(1, { folder_path: "D:/SFX/FolderA" }),

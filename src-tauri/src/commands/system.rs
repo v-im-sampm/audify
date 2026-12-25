@@ -1,7 +1,8 @@
 use crate::db::AppState;
 use crate::security::{
     detect_image_magic, detect_wallpaper_media_magic, ensure_inside, has_ntfs_ads_colon,
-    is_dos_device_name, is_unc_or_network_path, open_bounded_file, open_directory_in_shell,
+    is_dos_device_name, is_unc_or_network_path, is_wsl_unc_path, open_bounded_file,
+    open_directory_in_shell, validate_audio_path_for_read, validate_wsl_directory_for_read,
     reject_symlink_ancestors, reveal_file_in_explorer, sanitize_err,
     validate_path_in_libraries_or_cache, ALLOWED_BG_MEDIA_EXTS, ALLOWED_BG_VIDEO_EXTS,
     MAX_CUSTOM_BG_BYTES, MAX_CUSTOM_BG_VIDEO_BYTES,
@@ -16,7 +17,12 @@ pub async fn show_in_folder(state: State<'_, AppState>, file_path: String) -> Re
     let state_owned = state.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let resolved = super::with_read_conn(&state_owned, |conn| {
-            validate_path_in_libraries_or_cache(conn, &state_owned.user_dir, &file_path)
+            if is_wsl_unc_path(&file_path) {
+                validate_audio_path_for_read(conn, &state_owned.user_dir, &file_path)
+                    .or_else(|_| validate_wsl_directory_for_read(conn, &file_path))
+            } else {
+                validate_path_in_libraries_or_cache(conn, &state_owned.user_dir, &file_path)
+            }
         })?;
 
         if resolved.is_file() {

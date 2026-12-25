@@ -2,8 +2,8 @@ mod scope;
 
 use self::scope::{
     are_pending_files_size_stable, compute_target_folder_scope, is_relevant_fs_event_path,
-    match_library_root, minimal_top_level_roots, normalize_match_key, PendingLibraryDirty,
-    MAX_COALESCE_WAIT,
+    exclude_wsl_roots, match_library_root, minimal_top_level_roots, normalize_match_key,
+    PendingLibraryDirty, MAX_COALESCE_WAIT,
 };
 use crate::app_cache_helpers::resolve_active_watcher_roots;
 use crate::db::AppState;
@@ -183,7 +183,8 @@ fn resolve_watcher_config_from_db(conn: &Connection, user_dir: &Path) -> Watcher
         };
     }
 
-    let roots = resolve_active_watcher_roots(conn, user_dir);
+    let mut roots = resolve_active_watcher_roots(conn, user_dir);
+    exclude_wsl_roots(&mut roots);
     WatcherConfig {
         enabled: true,
         roots,

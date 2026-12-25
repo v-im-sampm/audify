@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { preExportAudioSlice } from "./drag";
+import { isWslLibraryPath } from "./wslPaths";
+import { prepareWslNativeDragPaths } from "./wslDrag";
 import {
   cleanTrackTitle,
   computeRelativeScopePaths,
@@ -18,7 +21,77 @@ import {
   samplePeakRange,
   stripAudioExtension,
 } from "./format";
-import type { LicenseGroup, SampleItem } from "../types";
+import type { Library, LicenseGroup, SampleItem } from "../types";
+
+vi.mock("./drag", () => ({
+  preExportAudioSlice: vi.fn(),
+}));
+
+describe("isWslLibraryPath", () => {
+  const paths: Array<[string, boolean]> = [
+    ["\\\\wsl.localhost\\Ubuntu", true],
+    ["\\\\wsl$\\Debian\\home\\audio", true],
+    ["//WSL.LOCALHOST/Ubuntu/home/audio", true],
+    ["\\\\wsl.localhost", false],
+    ["C:\\audio\\wsl.localhost\\Ubuntu", false],
+    ["\\\\server\\Ubuntu", false],
+  ];
+
+  it.each(paths)("recognizes WSL UNC paths: %s", (path, expected) => {
+    expect(isWslLibraryPath(path)).toBe(expected);
+  });
+});
+
+describe("prepareWslNativeDragPaths", () => {
+  it("replaces WSL sources with the existing local export path", async () => {
+    const sourcePath = "\\\\wsl$\\Ubuntu\\home\\audio\\sample.wav";
+    const localPath = "C:\\Users\\user\\AppData\\Local\\Audify\\sample.wav";
+    const sourceSample = sample(sourcePath, "sample.wav");
+    const library: Library = {
+      id: 1,
+      path: "\\\\wsl$\\Ubuntu\\home\\audio",
+      name: "Ubuntu Audio",
+      last_scanned_at: "",
+      sample_count: 1,
+    };
+    vi.mocked(preExportAudioSlice).mockResolvedValue(localPath);
+
+    const paths = await prepareWslNativeDragPaths(
+      [sourcePath],
+      [[sourceSample]],
+      [library]
+    );
+
+    expect(paths).toEqual([localPath]);
+    expect(preExportAudioSlice).toHaveBeenCalledWith(
+      sourcePath,
+      0,
+      1,
+      expect.objectContaining({ cacheOnly: true })
+    );
+  });
+
+  it("refuses a WSL source if a local export cannot be prepared", async () => {
+    const sourcePath = "\\\\wsl.localhost\\Ubuntu\\home\\sample.wav";
+    vi.mocked(preExportAudioSlice).mockResolvedValue(null);
+
+    const paths = await prepareWslNativeDragPaths(
+      [sourcePath],
+      [[sample(sourcePath, "sample.wav")]],
+      [
+        {
+          id: 1,
+          path: "\\\\wsl.localhost\\Ubuntu",
+          name: "Ubuntu",
+          last_scanned_at: "",
+          sample_count: 1,
+        },
+      ]
+    );
+
+    expect(paths).toBeNull();
+  });
+});
 
 describe("samplePeakRange bin-center alignment", () => {
   it("returns the first bin value at the center of the first bin", () => {

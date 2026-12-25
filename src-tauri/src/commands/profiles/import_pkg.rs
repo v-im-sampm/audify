@@ -1,10 +1,11 @@
 use super::archive_pkg::{read_profile_package_from_path, PROFILE_ARCHIVE_SUFFIXES};
 use super::import_relations::restore_imported_profile_relations;
 use super::path_relink::relink_imported_settings_paths;
+use super::wsl_paths::restore_wsl_settings_paths;
 use crate::commands::{query_profile_by_id, ImportProfileResult};
 use crate::db::deterministic_color_for_name;
 use crate::security::{
-    is_safe_library_dir, is_unc_or_network_path, normalize_clean_path,
+    is_safe_indexed_library_dir, is_unc_or_network_path, is_wsl_unc_path, normalize_clean_path,
     sanitize_hex_color_or_default, strip_verbatim_prefix, validate_archive_import_path,
     whitelist_and_sanitize_settings,
 };
@@ -45,10 +46,10 @@ fn find_existing_library_id(tx: &Transaction<'_>, canonical_norm_path: &str) -> 
         .ok()?;
     for (id, raw_existing) in rows.flatten() {
         let trimmed = raw_existing.trim();
-        if trimmed.is_empty() || is_unc_or_network_path(trimmed) {
+        if trimmed.is_empty() || (is_unc_or_network_path(trimmed) && !is_wsl_unc_path(trimmed)) {
             continue;
         }
-        if let Ok(canon) = std::fs::canonicalize(trimmed) {
+        if let Ok(canon) = is_safe_indexed_library_dir(trimmed) {
             let clean = strip_verbatim_prefix(&canon);
             let existing_norm = normalize_clean_path(&clean.to_string_lossy());
             if paths_equal_platform(&existing_norm, canonical_norm_path) {
@@ -291,10 +292,10 @@ pub(crate) fn import_profile_from_file_with_user_dir(
         }
     }
 
-    // Security Hardening: ONLY insert libraries that pass `is_safe_library_dir` locally!
+    // Only local directories and explicitly validated WSL library directories may be imported.
     for lib in &pkg.libraries {
-        if let Ok(safe_dir) = is_safe_library_dir(&lib.path) {
-            if let Some(ud) = user_dir {
+        if let Ok(safe_dir) = is_safe_indexed_library_dir(&lib.path) {
+            if let Some(ud) = user_dir.filter(|_| !is_wsl_unc_path(&lib.path)) {
                 if crate::security::ensure_not_inside_user_dir(ud, &safe_dir).is_err() {
                     continue;
                 }
@@ -313,7 +314,7 @@ pub(crate) fn import_profile_from_file_with_user_dir(
                         "INSERT INTO libraries (path, name, last_scanned_at, is_global, is_read_only)
                          VALUES (?1, ?2, datetime('now'), ?3, ?4)
                          ON CONFLICT(path) DO NOTHING",
-                        params![norm_path, lib_name, lib.is_global, lib.is_read_only],
+                        params![norm_path, lib_name, lib.is_global, lib.is_read_only || is_wsl_unc_path(&lib.path)],
                     )
                     .map_err(|e| format!("Failed restoring library record: {}", e))?;
                     tx.query_row(
@@ -326,6 +327,13 @@ pub(crate) fn import_profile_from_file_with_user_dir(
             };
 
             if lib_id > 0 {
+                if is_wsl_unc_path(&lib.path) {
+                    tx.execute(
+                        "UPDATE libraries SET is_read_only = 1 WHERE id = ?1",
+                        params![lib_id],
+                    )
+                    .map_err(|e| format!("Failed marking WSL library read-only: {}", e))?;
+                }
                 tx.execute(
                     "INSERT OR IGNORE INTO profile_libraries (profile_id, library_id) VALUES (?1, ?2)",
                     params![new_profile_id, lib_id],
@@ -345,15 +353,16 @@ pub(crate) fn import_profile_from_file_with_user_dir(
     let pkg_lib_paths: Vec<String> = pkg
         .libraries
         .iter()
-        .filter(|l| !is_unc_or_network_path(&l.path))
+        .filter(|l| !is_unc_or_network_path(&l.path) || is_wsl_unc_path(&l.path))
         .map(|l| normalize_clean_path(&l.path))
         .collect();
 
-    let mut updated_settings = relink_imported_settings_paths(
+    relink_imported_settings_paths(
         &mut imported_settings,
         &pkg_lib_paths,
         &current_lib_paths,
     );
+    restore_wsl_settings_paths(&pkg.settings, &mut imported_settings, &current_lib_paths);
 
     let (report, resolved_bin_ids) =
         restore_imported_profile_relations(&tx, new_profile_id, &pkg, &current_lib_paths)?;
@@ -363,18 +372,15 @@ pub(crate) fn import_profile_from_file_with_user_dir(
             "binSampleIds".to_string(),
             serde_json::to_value(&resolved_bin_ids).unwrap_or_default(),
         );
-        updated_settings = true;
     }
 
-    if updated_settings {
-        let final_settings_json =
-            serde_json::to_string(&imported_settings).unwrap_or_else(|_| "{}".to_string());
-        tx.execute(
-            "UPDATE profiles SET settings_json = ?1 WHERE id = ?2",
-            params![final_settings_json, new_profile_id],
-        )
-        .map_err(|e| format!("Failed saving relinked profile settings: {}", e))?;
-    }
+    let final_settings_json =
+        serde_json::to_string(&imported_settings).unwrap_or_else(|_| "{}".to_string());
+    tx.execute(
+        "UPDATE profiles SET settings_json = ?1 WHERE id = ?2",
+        params![final_settings_json, new_profile_id],
+    )
+    .map_err(|e| format!("Failed saving relinked profile settings: {}", e))?;
 
     tx.commit()
         .map_err(|e| format!("Failed to commit profile import transaction: {}", e))?;

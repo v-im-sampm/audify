@@ -7,6 +7,7 @@ import {
   matchesShortcut,
 } from "../utils/shortcuts";
 import { isLayersEditorViewActive } from "../utils/viewModes";
+import { hasWslSourceSamples } from "../utils/wslPaths";
 
 export type AppStoreState = ReturnType<typeof useSampleStore.getState>;
 
@@ -246,6 +247,16 @@ export function handleCollectionOrTrashDelete(
     if (idsToTrash.length > 0) {
       e.preventDefault();
       if (!e.repeat) {
+        if (
+          hasWslSourceSamples(
+            idsToTrash,
+            [state.allProfileSamples, state.samples],
+            state.libraries
+          )
+        ) {
+          state.setStatusMessage("WSL library files cannot be moved to Trash");
+          return true;
+        }
         void state.requestMoveSamplesToTrash(idsToTrash);
       }
     }

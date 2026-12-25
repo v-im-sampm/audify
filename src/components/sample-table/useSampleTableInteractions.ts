@@ -10,6 +10,7 @@ import {
   startNativeSampleDrag as startNativeSampleDragRaw,
 } from "../../utils/drag";
 import { folderNameFromPath } from "../../utils/format";
+import { prepareWslNativeDragPaths } from "../../utils/wslDrag";
 import {
   computeAnchoredPopoverPosition,
   ContextMenuState,
@@ -86,26 +87,43 @@ export function useSampleTableInteractions({
             (paths[0] ? folderNameFromPath(paths[0]) : "") ||
             "1 sample selected";
       try {
-        const { pitchSemitones, sliceMicroFade, exportLoudnessMode } =
-          useSampleStore.getState();
+        const state = useSampleStore.getState();
+        const safePaths = await prepareWslNativeDragPaths(
+          paths,
+          [
+            state.allProfileSamples,
+            state.samples,
+            ...(sourceSample ? [[sourceSample]] : []),
+          ],
+          state.libraries
+        );
+        if (!safePaths) {
+          state.setStatusMessage(
+            "Unable to prepare a local drag copy for this WSL library sample"
+          );
+          return;
+        }
+        const { pitchSemitones, sliceMicroFade, exportLoudnessMode } = state;
         const withinRenderLimit =
           Boolean(sourceSample) &&
           (sourceSample?.duration_ms ?? 0) > 0 &&
           (sourceSample?.duration_ms ?? 0) <= 600_000;
         const shouldExportRendered =
-          paths.length === 1 &&
+          safePaths.length === 1 &&
           withinRenderLimit &&
           (Math.abs(pitchSemitones) >= 0.01 || exportLoudnessMode !== "off");
 
         const droppedExternally =
           shouldExportRendered && sourceSample
             ? await startNativePitchedSampleDrag(
-                sourceSample,
+                safePaths[0] === sourceSample.file_path
+                  ? sourceSample
+                  : { ...sourceSample, file_path: safePaths[0] },
                 pitchSemitones,
                 sliceMicroFade,
                 exportLoudnessMode
               )
-            : await startNativeSampleDragRaw(paths, dragLabel);
+            : await startNativeSampleDragRaw(safePaths, dragLabel);
 
         if (droppedExternally && autoBinOnNleDrag && paths.length > 0) {
           if (paths.length === 1 && sourceSample) {

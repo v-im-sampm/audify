@@ -22,6 +22,7 @@ import { Z_INDEX } from "../../constants/zIndex";
 import { useSampleStore } from "../../store/useSampleStore";
 import { SampleItem } from "../../types";
 import { formatShortcutDisplay } from "../../utils/shortcuts";
+import { isWslSourceSample } from "../../utils/wslPaths";
 import {
   handleContextMenuKeyDown,
   MenuItem,
@@ -60,6 +61,7 @@ export const MiniDockContextMenu: React.FC<MiniDockContextMenuProps> = ({
   const shortcuts = useSampleStore((s) => s.shortcuts);
   const collections = useSampleStore((s) => s.collections);
   const samples = useSampleStore((s) => s.samples);
+  const libraries = useSampleStore((s) => s.libraries);
   const tags = useSampleStore((s) => s.tags);
   const genres = useSampleStore((s) => s.genres);
 
@@ -210,6 +212,11 @@ export const MiniDockContextMenu: React.FC<MiniDockContextMenuProps> = ({
 
   const targetIds =
     selectedSampleIds.length > 1 ? selectedSampleIds : [menu.sample.id];
+  const targetSet = new Set(targetIds);
+  const selectedSamples = samples.filter((sample) => targetSet.has(sample.id));
+  const hasWslSourceSelection = [menu.sample, ...selectedSamples].some(
+    (sample) => isWslSourceSample(sample, libraries)
+  );
   const copyPathShortcutLabel = formatShortcutDisplay(
     shortcuts.copyFilePath ?? DEFAULT_SHORTCUTS.copyFilePath,
     { compact: true }
@@ -423,7 +430,7 @@ export const MiniDockContextMenu: React.FC<MiniDockContextMenuProps> = ({
             }}
           />
 
-          {trashFilterActive ? (
+          {trashFilterActive && !hasWslSourceSelection ? (
             <>
               <div className="my-0.5 border-t border-line" />
               <MenuItem
@@ -449,7 +456,9 @@ export const MiniDockContextMenu: React.FC<MiniDockContextMenuProps> = ({
                 }}
               />
             </>
-          ) : enableAdvancedFileOps ? (
+          ) : !trashFilterActive &&
+            enableAdvancedFileOps &&
+            !hasWslSourceSelection ? (
             <>
               <div className="my-0.5 border-t border-line" />
               {targetIds.length > 1 ? (

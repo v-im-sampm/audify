@@ -11,6 +11,7 @@ import {
   startNativePitchedSampleDrag,
   startNativeSampleDrag,
 } from "../../utils/drag";
+import { prepareWslNativeDragPaths } from "../../utils/wslDrag";
 import { formatShortcutDisplay } from "../../utils/shortcuts";
 import { LeftSidebar } from "../LeftSidebar";
 import { ActiveFilterBanner } from "../sample-table/ActiveFilterBanner";
@@ -321,29 +322,47 @@ export const MiniDockShell: React.FC = () => {
       setInAppDragSample(sourceSample, { single: false, origin: "list" });
 
       try {
+        const state = useSampleStore.getState();
+        const safePaths = await prepareWslNativeDragPaths(
+          paths,
+          [
+            state.allProfileSamples,
+            state.samples,
+            [sourceSample],
+          ],
+          state.libraries
+        );
+        if (!safePaths) {
+          state.setStatusMessage(
+            "Unable to prepare a local drag copy for this WSL library sample"
+          );
+          return;
+        }
         const {
           pitchSemitones: livePitch,
           sliceMicroFade: liveFade,
           exportLoudnessMode: liveLoudness,
-        } = useSampleStore.getState();
+        } = state;
         const withinRenderLimit =
           sourceSample.duration_ms > 0 && sourceSample.duration_ms <= 600_000;
         const shouldExportRendered =
-          paths.length === 1 &&
+          safePaths.length === 1 &&
           withinRenderLimit &&
           (Math.abs(livePitch) >= 0.01 || liveLoudness !== "off");
 
         const droppedExternally = shouldExportRendered
           ? await startNativePitchedSampleDrag(
-              sourceSample,
+              safePaths[0] === sourceSample.file_path
+                ? sourceSample
+                : { ...sourceSample, file_path: safePaths[0] },
               livePitch,
               liveFade,
               liveLoudness
             )
           : await startNativeSampleDrag(
-              paths,
-              paths.length > 1
-                ? `${paths.length} samples selected`
+              safePaths,
+              safePaths.length > 1
+                ? `${safePaths.length} samples selected`
                 : sourceSample.file_name
             );
 

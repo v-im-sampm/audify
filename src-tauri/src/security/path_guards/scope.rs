@@ -7,6 +7,59 @@ use rusqlite::Connection;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// The WSL exception is read-only. Mutation commands must continue using
+/// `validate_audio_path_in_scope`, which rejects every UNC path.
+pub fn validate_audio_path_for_read(
+    conn: &Connection,
+    user_dir: &Path,
+    raw_path: &str,
+) -> Result<PathBuf, String> {
+    if !super::is_wsl_unc_path(raw_path) {
+        return validate_audio_path_in_scope(conn, user_dir, raw_path);
+    }
+    validate_wsl_path_for_read(conn, raw_path, false)
+}
+
+pub fn validate_wsl_directory_for_read(
+    conn: &Connection,
+    raw_path: &str,
+) -> Result<PathBuf, String> {
+    validate_wsl_path_for_read(conn, raw_path, true)
+}
+
+fn validate_wsl_path_for_read(
+    conn: &Connection,
+    raw_path: &str,
+    directory: bool,
+) -> Result<PathBuf, String> {
+    let active_profile_id = crate::db::get_active_profile_id(conn);
+    let mut stmt = conn
+        .prepare(
+            "SELECT l.path FROM libraries l WHERE l.is_global = 1
+             OR l.id IN (SELECT library_id FROM profile_libraries WHERE profile_id = ?1)",
+        )
+        .map_err(|_| "Cannot verify WSL library access".to_string())?;
+    let rows = stmt
+        .query_map([active_profile_id], |row| row.get::<_, String>(0))
+        .map_err(|_| "Cannot verify WSL library access".to_string())?;
+    for row in rows {
+        let root = row.map_err(|_| "Cannot verify WSL library access".to_string())?;
+        if !super::is_wsl_unc_path(&root) || !super::wsl_path_matches_root(raw_path, &root) {
+            continue;
+        }
+        let safe_root = super::is_safe_indexed_library_dir(&root)?;
+        let validated = if directory {
+            super::validate_wsl_dir_in_library(raw_path, &safe_root)
+        } else {
+            super::validate_wsl_audio_in_library(raw_path, &safe_root)
+        };
+        if let Ok(path) = validated {
+            return Ok(path);
+        }
+    }
+    Err("Access denied: path is outside registered WSL libraries".to_string())
+}
+
 fn collect_profile_export_dirs(conn: &Connection, active_only: bool, key: &str) -> Vec<PathBuf> {
     let sql = if active_only {
         "SELECT settings_json FROM profiles WHERE is_active = 1"

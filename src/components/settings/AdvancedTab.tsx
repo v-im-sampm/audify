@@ -19,6 +19,7 @@ import {
   setAutoCheckUpdates,
 } from "../../services/updateCheckService";
 import { useSampleStore } from "../../store/useSampleStore";
+import { isWslLibraryPath } from "../../utils/wslPaths";
 import {
   formatBytesCompact,
   formatShortJournalTimestamp,
@@ -338,13 +339,14 @@ export const AdvancedTab: React.FC = () => {
           ) : (
             libraries.map((lib) => {
               const isLocked = Boolean(lib.is_read_only);
+              const isWslLibrary = isWslLibraryPath(lib.path);
               return (
                 <div
                   key={lib.id}
                   className="h-[34px] px-3 flex items-center justify-between gap-3 hover:bg-surface-hover"
                 >
                   <div className="flex items-center space-x-2 min-w-0">
-                    {isLocked ? (
+                    {isLocked || isWslLibrary ? (
                       <Lock className="w-3.5 h-3.5 text-warn shrink-0" />
                     ) : (
                       <Unlock className="w-3.5 h-3.5 text-fg-3 shrink-0" />
@@ -362,19 +364,31 @@ export const AdvancedTab: React.FC = () => {
 
                   <button
                     type="button"
+                    disabled={isWslLibrary}
                     onClick={() => void setLibraryReadOnly(lib.id, !isLocked)}
-                    className={`h-[22px] px-2 rounded-xs border text-[10px] font-mono font-medium inline-flex items-center space-x-1 shrink-0 transition-colors cursor-pointer ${
-                      isLocked
-                        ? "bg-accent-soft border-accent/50 text-accent-fg hover:bg-accent/20"
-                        : "bg-surface-2 border-line text-fg-2 hover:text-fg hover:border-accent"
+                    className={`h-[22px] px-2 rounded-xs border text-[10px] font-mono font-medium inline-flex items-center space-x-1 shrink-0 transition-colors ${
+                      isWslLibrary
+                        ? "opacity-50 cursor-not-allowed bg-surface-2 border-line text-fg-3"
+                        : `cursor-pointer ${
+                            isLocked
+                              ? "bg-accent-soft border-accent/50 text-accent-fg hover:bg-accent/20"
+                              : "bg-surface-2 border-line text-fg-2 hover:text-fg hover:border-accent"
+                          }`
                     }`}
                     title={
-                      isLocked
+                      isWslLibrary
+                        ? "WSL libraries stay read-only; SQLite metadata edits and rescans remain available"
+                        : isLocked
                         ? "Protected Read-Only Vault — Click to make writable"
                         : "Writable — Click to lock as Protected Read-Only Vault"
                     }
                   >
-                    {isLocked ? (
+                    {isWslLibrary ? (
+                      <>
+                        <Lock className="w-2.5 h-2.5 shrink-0" />
+                        <span>WSL Read-only</span>
+                      </>
+                    ) : isLocked ? (
                       <>
                         <Lock className="w-2.5 h-2.5 shrink-0" />
                         <span>Protected</span>

@@ -1,12 +1,13 @@
 use crate::db::AppState;
 use crate::scanner::metadata_modified_ms;
 use crate::security::{
-    has_ntfs_ads_colon, is_safe_library_dir, is_unc_or_network_path, normalize_clean_path,
+    has_ntfs_ads_colon, is_safe_indexed_library_dir, is_unc_or_network_path, is_wsl_unc_path,
+    normalize_clean_path, validate_wsl_audio_in_library,
 };
 use rusqlite::{params, Connection};
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use tauri::State;
 
 const DEFAULT_BACKFILL_BATCH_SIZE: usize = 1500;
@@ -87,10 +88,11 @@ fn collect_library_raw_paths(conn: &Connection) -> HashMap<i64, String> {
 struct SafeLibraryPrefix {
     canon_norm: String,
     raw_norm: String,
+    canon_path: PathBuf,
 }
 
 fn format_prefix_key(norm: String) -> String {
-    if cfg!(windows) {
+    if cfg!(windows) && !is_wsl_unc_path(&norm) {
         norm.to_lowercase()
     } else {
         norm
@@ -109,7 +111,7 @@ fn resolve_safe_library_roots(
 ) -> HashMap<i64, SafeLibraryPrefix> {
     let mut safe_roots = HashMap::new();
     for (&lib_id, raw) in raw_paths {
-        if let Ok(safe_dir) = is_safe_library_dir(raw) {
+        if let Ok(safe_dir) = is_safe_indexed_library_dir(raw) {
             let canon_norm = format_prefix_key(normalize_clean_path(&safe_dir.to_string_lossy()));
             let raw_norm = format_prefix_key(normalize_clean_path(raw));
             safe_roots.insert(
@@ -117,6 +119,7 @@ fn resolve_safe_library_roots(
                 SafeLibraryPrefix {
                     canon_norm,
                     raw_norm,
+                    canon_path: safe_dir,
                 },
             );
         }
@@ -136,7 +139,10 @@ fn resolve_mtime_patches_for_batch(
             continue;
         };
         let fp = row.file_path.trim();
-        if fp.is_empty() || is_unc_or_network_path(fp) || has_ntfs_ads_colon(fp) {
+        if fp.is_empty()
+            || (is_unc_or_network_path(fp) && !is_wsl_unc_path(fp))
+            || has_ntfs_ads_colon(fp)
+        {
             continue;
         }
         let target_path = Path::new(fp);
@@ -152,7 +158,15 @@ fn resolve_mtime_patches_for_batch(
         {
             continue;
         }
-        let Ok(meta) = fs::symlink_metadata(target_path) else {
+        let target_path = if is_wsl_unc_path(fp) {
+            let Ok(canon) = validate_wsl_audio_in_library(fp, &lib_root.canon_path) else {
+                continue;
+            };
+            canon
+        } else {
+            target_path.to_path_buf()
+        };
+        let Ok(meta) = fs::symlink_metadata(&target_path) else {
             continue;
         };
         if meta.file_type().is_symlink() || !meta.is_file() {

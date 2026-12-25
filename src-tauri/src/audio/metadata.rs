@@ -1,6 +1,6 @@
 use super::EmbeddedAudioMeta;
 use crate::scanner::{extract_stem_and_near_folders, tokenize_audio_identifier};
-use crate::security::{has_ntfs_ads_colon, is_unc_or_network_path};
+use crate::security::{has_ntfs_ads_colon, is_unc_or_network_path, is_wsl_unc_path};
 use crate::taxonomy_catalog::sanitize_id3_genre_or_mood_typo;
 use lofty::file::TaggedFileExt;
 use lofty::probe::Probe;
@@ -360,7 +360,7 @@ fn fill_fallback_genre_from_path(meta: &mut EmbeddedAudioMeta, file_name: &str, 
 fn open_safe_lofty_tagged_file(path: Option<&Path>) -> Option<lofty::file::TaggedFile> {
     let p = path?;
     let raw = p.to_string_lossy();
-    let is_safe_regular = !is_unc_or_network_path(&raw)
+    let is_safe_regular = (!is_unc_or_network_path(&raw) || is_wsl_unc_path(&raw))
         && !has_ntfs_ads_colon(&raw)
         && fs::symlink_metadata(p)
             .map(|m| !m.file_type().is_symlink() && m.is_file())
@@ -432,7 +432,9 @@ where
     items
         .par_iter()
         .filter_map(|(id, file_path, file_name)| {
-            let result = if is_unc_or_network_path(file_path) || has_ntfs_ads_colon(file_path) {
+            let result = if (is_unc_or_network_path(file_path) && !is_wsl_unc_path(file_path))
+                || has_ntfs_ads_colon(file_path)
+            {
                 None
             } else {
                 let p = Path::new(file_path);

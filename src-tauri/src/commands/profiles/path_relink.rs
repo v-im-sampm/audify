@@ -1,8 +1,9 @@
 use crate::commands::compute_rel_path;
 use crate::security::{
-    ensure_inside, has_ntfs_ads_colon, has_parent_dir_traversal, is_safe_library_dir,
-    is_unc_or_network_path, normalize_clean_path,
+    ensure_inside, has_ntfs_ads_colon, has_parent_dir_traversal, is_safe_indexed_library_dir,
+    is_unc_or_network_path, is_wsl_unc_path, normalize_clean_path, validate_wsl_dir_in_library,
 };
+use super::wsl_paths::sanitize_wsl_folder_in_libraries;
 use rusqlite::{params, Connection};
 use std::path::{Component, Path};
 
@@ -11,7 +12,7 @@ pub(crate) fn sanitize_direct_existing_dir(raw: &str) -> Option<String> {
     if trimmed.is_empty() || has_parent_dir_traversal(trimmed) || has_ntfs_ads_colon(trimmed) {
         return None;
     }
-    let safe = is_safe_library_dir(trimmed).ok()?;
+    let safe = is_safe_indexed_library_dir(trimmed).ok()?;
     Some(normalize_clean_path(&safe.to_string_lossy()))
 }
 
@@ -27,7 +28,7 @@ pub(crate) fn resolve_rel_path_inside_library(
         && rel_trimmed.as_bytes()[0].is_ascii_alphabetic();
     if lib_trimmed.is_empty()
         || rel_trimmed.is_empty()
-        || is_unc_or_network_path(lib_trimmed)
+        || (is_unc_or_network_path(lib_trimmed) && !is_wsl_unc_path(lib_trimmed))
         || is_unc_or_network_path(rel_trimmed)
         || has_ntfs_ads_colon(lib_trimmed)
         || has_ntfs_ads_colon(rel_trimmed)
@@ -52,7 +53,8 @@ pub(crate) fn resolve_rel_path_inside_library(
         return None;
     }
 
-    let base_path = Path::new(lib_trimmed);
+    let safe_base = is_safe_indexed_library_dir(lib_trimmed).ok()?;
+    let base_path = safe_base.as_path();
     let base_meta = std::fs::symlink_metadata(base_path).ok()?;
     if base_meta.file_type().is_symlink() || !base_meta.is_dir() {
         return None;
@@ -74,8 +76,66 @@ pub(crate) fn resolve_rel_path_inside_library(
         }
     }
 
-    let canon = ensure_inside(base_path, &cur).ok()?;
+    let canon = if is_wsl_unc_path(lib_trimmed) {
+        validate_wsl_dir_in_library(&cur.to_string_lossy(), base_path).ok()?
+    } else {
+        ensure_inside(base_path, &cur).ok()?
+    };
     Some(normalize_clean_path(&canon.to_string_lossy()))
+}
+
+#[cfg(test)]
+mod wsl_tests {
+    use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn relink_matches_wsl_host_aliases_without_matching_sibling_folders() {
+        let old = "//wsl$/Ubuntu/home/me/Audio";
+        let prefix = format!("{old}/");
+        assert_eq!(
+            replace_folder_or_prefix(
+                "//WSL.LOCALHOST/Ubuntu/home/me/Audio/sub",
+                old,
+                &prefix,
+                &prefix.to_lowercase(),
+                "C:/Audio",
+            ),
+            Some("C:/Audio/sub".to_string()),
+        );
+        assert_eq!(
+            replace_folder_or_prefix(
+                "//wsl.localhost/Ubuntu/home/me/Audio2/sub",
+                old,
+                &prefix,
+                &prefix.to_lowercase(),
+                "C:/Audio",
+            ),
+            None,
+        );
+    }
+
+    #[test]
+    fn never_relinks_generic_unc_or_unc_relative_paths() {
+        assert!(sanitize_direct_existing_dir(r"\\evil\share\Audio").is_none());
+        assert!(resolve_rel_path_inside_library(
+            r"\\evil\share\Audio",
+            "kick.wav",
+            false,
+        )
+        .is_none());
+        assert!(resolve_rel_path_inside_library(
+            r"\\wsl.localhost\Ubuntu\home\me\Audio",
+            r"\\evil\share",
+            false,
+        )
+        .is_none());
+        assert!(sanitize_wsl_folder_in_libraries(
+            r"\\evil\share\Audio",
+            &[r"\\wsl.localhost\Ubuntu\home\me\Audio".to_string()],
+        )
+        .is_none());
+    }
 }
 
 fn resolve_scope_rel_paths_on_import(
@@ -263,7 +323,12 @@ pub(crate) fn relink_imported_settings_paths(
                     .and_then(|f| f.as_str())
                     .map(str::to_string)
                 {
-                    let cleaned = sanitize_direct_existing_dir(&existing_fp).unwrap_or_default();
+                    let cleaned = if is_wsl_unc_path(&existing_fp) {
+                        sanitize_wsl_folder_in_libraries(&existing_fp, current_lib_paths)
+                    } else {
+                        sanitize_direct_existing_dir(&existing_fp)
+                    }
+                    .unwrap_or_default();
                     if cleaned != existing_fp {
                         t_obj.insert("folder_path".to_string(), serde_json::Value::String(cleaned));
                         updated_settings = true;
@@ -290,11 +355,38 @@ fn replace_folder_or_prefix(
     old_prefix_lower: &str,
     norm_new_root: &str,
 ) -> Option<String> {
+    fn normalize_wsl_alias(path: &str) -> String {
+        if path.get(..7).is_some_and(|prefix| prefix.eq_ignore_ascii_case("//wsl$/")) {
+            format!("//wsl.localhost/{}", &path[7..])
+        } else {
+            path.to_string()
+        }
+    }
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return None;
     }
     let norm = normalize_clean_path(trimmed);
+    let norm = if is_wsl_unc_path(trimmed) {
+        normalize_wsl_alias(&norm)
+    } else {
+        norm
+    };
+    let norm_old_root = if is_wsl_unc_path(norm_old_root) {
+        normalize_wsl_alias(norm_old_root)
+    } else {
+        norm_old_root.to_string()
+    };
+    let old_prefix_slash = if is_wsl_unc_path(old_prefix_slash) {
+        normalize_wsl_alias(old_prefix_slash)
+    } else {
+        old_prefix_slash.to_string()
+    };
+    let old_prefix_lower = if is_wsl_unc_path(old_prefix_lower) {
+        normalize_wsl_alias(old_prefix_lower)
+    } else {
+        old_prefix_lower.to_string()
+    };
     let exact_match = if cfg!(windows) {
         norm.to_lowercase() == norm_old_root.to_lowercase()
     } else {
@@ -304,9 +396,9 @@ fn replace_folder_or_prefix(
         return Some(norm_new_root.to_string());
     }
     let rel_opt = if cfg!(windows) {
-        crate::commands::strip_unicode_prefix_ci(&norm, old_prefix_lower)
+        crate::commands::strip_unicode_prefix_ci(&norm, &old_prefix_lower)
     } else {
-        norm.strip_prefix(old_prefix_slash)
+        norm.strip_prefix(&old_prefix_slash)
     };
     rel_opt.map(|rel| format!("{}/{}", norm_new_root.trim_end_matches('/'), rel.trim_start_matches('/')))
 }
@@ -338,19 +430,21 @@ pub(crate) fn relink_prefix_in_all_profiles_settings(
         };
         let mut changed = false;
 
-        if let Some(s_val) = obj.get("customSliceExportPath").and_then(|v| v.as_str()) {
-            if let Some(next_p) = replace_folder_or_prefix(
-                s_val,
-                norm_old_root,
-                &old_prefix_slash,
-                &old_prefix_lower,
-                norm_new_root,
-            ) {
-                obj.insert(
-                    "customSliceExportPath".to_string(),
-                    serde_json::Value::String(next_p),
-                );
-                changed = true;
+        if !is_wsl_unc_path(norm_new_root) {
+            if let Some(s_val) = obj.get("customSliceExportPath").and_then(|v| v.as_str()) {
+                if let Some(next_p) = replace_folder_or_prefix(
+                    s_val,
+                    norm_old_root,
+                    &old_prefix_slash,
+                    &old_prefix_lower,
+                    norm_new_root,
+                ) {
+                    obj.insert(
+                        "customSliceExportPath".to_string(),
+                        serde_json::Value::String(next_p),
+                    );
+                    changed = true;
+                }
             }
         }
 

@@ -19,6 +19,7 @@ import { Z_INDEX } from "../../constants/zIndex";
 import { useSampleStore } from "../../store/useSampleStore";
 import { Collection, SampleItem } from "../../types";
 import { formatShortcutDisplay } from "../../utils/shortcuts";
+import { isWslSourceSample } from "../../utils/wslPaths";
 import {
   handleContextMenuKeyDown,
   MenuItem,
@@ -160,6 +161,12 @@ export const SampleContextMenu: React.FC<SampleContextMenuProps> = ({
     (l) => l.id === activeContextSample.library_id
   );
   const isVaultLocked = Boolean(sampleLib?.is_read_only);
+  const contextSamples = isMultiContext
+    ? targetSamplesList
+    : [activeContextSample];
+  const isSourceReadOnly = contextSamples.some((sample) =>
+    isWslSourceSample(sample, libraries)
+  );
   const copyPathShortcutLabel = formatShortcutDisplay(
     shortcuts.copyFilePath ?? DEFAULT_SHORTCUTS.copyFilePath,
     { compact: true }
@@ -524,6 +531,7 @@ export const SampleContextMenu: React.FC<SampleContextMenuProps> = ({
           activeContextSample={activeContextSample}
           trashFilterActive={trashFilterActive}
           isVaultLocked={isVaultLocked}
+          isSourceReadOnly={isSourceReadOnly}
           vaultName={sampleLib?.name}
           selectedCollectionId={selectedCollectionId}
           activeSubMenu={contextMenu.subMenu}

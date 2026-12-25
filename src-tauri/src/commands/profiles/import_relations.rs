@@ -1,4 +1,5 @@
 use super::path_relink::{resolve_rel_path_inside_library, sanitize_direct_existing_dir};
+use super::wsl_paths::sanitize_wsl_folder_in_libraries;
 use crate::commands::taxonomy::collections::sanitize_smart_query;
 use crate::commands::{
     insert_unique, normalize_path_str, strip_lib_prefix, ImportReport, ProfileExportPackage,
@@ -209,7 +210,13 @@ pub(super) fn restore_imported_profile_relations(
                 .or_else(|| {
                     col.rule_path
                         .as_ref()
-                        .and_then(|rp| sanitize_direct_existing_dir(rp))
+                        .and_then(|rp| {
+                            if crate::security::is_wsl_unc_path(rp) {
+                                sanitize_wsl_folder_in_libraries(rp, current_lib_paths)
+                            } else {
+                                sanitize_direct_existing_dir(rp)
+                            }
+                        })
                 })
         };
 

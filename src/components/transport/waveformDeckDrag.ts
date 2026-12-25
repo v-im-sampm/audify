@@ -9,6 +9,7 @@ import {
   startNativeSliceDrag,
 } from "../../utils/drag";
 import { isLayerDraftSample } from "../../utils/layerHelpers";
+import { prepareWslNativeDragPaths } from "../../utils/wslDrag";
 
 /**
  * Starts a native OS WAV slice drag from the waveform slice badge or deck header,
@@ -95,22 +96,35 @@ export function startDeckHeaderSampleDrag(
       setActiveOsDragSample(sample, true, "deck-header");
       st.setInAppDragSample(sample, { single: true, origin: "deck-header" });
     }
-    const withinRenderLimit =
-      sample.duration_ms > 0 && sample.duration_ms <= 600_000;
-    const shouldRenderWav =
-      withinRenderLimit &&
-      (Math.abs(st.pitchSemitones) >= 0.01 ||
-        st.exportLoudnessMode !== "off");
-    const dragPromise = shouldRenderWav
-      ? startNativePitchedSampleDrag(
-          sample,
-          st.pitchSemitones,
-          st.sliceMicroFade,
-          st.exportLoudnessMode
-        )
-      : startNativeSampleDrag([sample.file_path], sample.file_name);
-
-    void dragPromise
+    void prepareWslNativeDragPaths(
+      [sample.file_path],
+      [st.allProfileSamples, st.samples, [sample]],
+      st.libraries
+    )
+      .then((safePaths) => {
+        if (!safePaths) {
+          st.setStatusMessage(
+            "Unable to prepare a local drag copy for this WSL library sample"
+          );
+          return false;
+        }
+        const withinRenderLimit =
+          sample.duration_ms > 0 && sample.duration_ms <= 600_000;
+        const shouldRenderWav =
+          withinRenderLimit &&
+          (Math.abs(st.pitchSemitones) >= 0.01 ||
+            st.exportLoudnessMode !== "off");
+        return shouldRenderWav
+          ? startNativePitchedSampleDrag(
+              safePaths[0] === sample.file_path
+                ? sample
+                : { ...sample, file_path: safePaths[0] },
+              st.pitchSemitones,
+              st.sliceMicroFade,
+              st.exportLoudnessMode
+            )
+          : startNativeSampleDrag(safePaths, sample.file_name);
+      })
       .then((droppedExternally) => {
         if (droppedExternally && st.autoBinOnNleDrag && sample.id > 0) {
           useSampleStore.getState().addSamplesToBin([sample.id]);

@@ -26,6 +26,7 @@ import { Z_INDEX } from "../../constants/zIndex";
 import { useSampleStore } from "../../store/useSampleStore";
 import { Collection, SampleItem } from "../../types";
 import { beginDragOnMove } from "../../utils/drag";
+import { isWslSourceSample } from "../../utils/wslPaths";
 import type { BatchPopoverCoords } from "./SampleBatchPopovers";
 
 const LazySampleBatchPopovers = lazy(() =>
@@ -70,6 +71,7 @@ export const SampleBatchActionBar: React.FC<SampleBatchActionBarProps> = ({
   const enableLicensesSystem = useSampleStore((s) => s.enableLicensesSystem);
   const enableAdvancedFileOps = useSampleStore((s) => s.enableAdvancedFileOps);
   const trashFilterActive = useSampleStore((s) => s.trashFilterActive);
+  const libraries = useSampleStore((s) => s.libraries);
 
   const toggleFavoritesBatch = useSampleStore((s) => s.toggleFavoritesBatch);
   const removeSamplesFromCollection = useSampleStore(
@@ -161,6 +163,9 @@ export const SampleBatchActionBar: React.FC<SampleBatchActionBarProps> = ({
   );
 
   if (selectedSampleIds.length <= 1) return null;
+  const hasWslSourceSelection = selectedSampleObjects.some((sample) =>
+    isWslSourceSample(sample, libraries)
+  );
 
   const btnSquareClass = compact ? "w-[26px] h-[26px]" : "w-[34px] h-[34px]";
   const btnDropdownClass = compact
@@ -286,14 +291,16 @@ export const SampleBatchActionBar: React.FC<SampleBatchActionBarProps> = ({
       )}
 
       {trashFilterActive ? (
-        <button
-          type="button"
-          onClick={() => void restoreSamplesFromTrash(selectedSampleIds)}
-          className={`${btnSquareClass} bg-surface-3 hover:border-accent border border-line text-fg hover:text-accent-fg inline-flex items-center justify-center rounded-sm shrink-0 transition-colors`}
-          title="Restore selected from Trash"
-        >
-          <ArchiveRestore className={`${iconClass} text-accent-fg`} />
-        </button>
+        !hasWslSourceSelection && (
+          <button
+            type="button"
+            onClick={() => void restoreSamplesFromTrash(selectedSampleIds)}
+            className={`${btnSquareClass} bg-surface-3 hover:border-accent border border-line text-fg hover:text-accent-fg inline-flex items-center justify-center rounded-sm shrink-0 transition-colors`}
+            title="Restore selected from Trash"
+          >
+            <ArchiveRestore className={`${iconClass} text-accent-fg`} />
+          </button>
+        )
       ) : selectedCollectionId !== null && !isSmartCollectionActive ? (
         <button
           type="button"
@@ -309,7 +316,7 @@ export const SampleBatchActionBar: React.FC<SampleBatchActionBarProps> = ({
           <Trash2 className={`${iconClass} text-accent-fg`} />
         </button>
       ) : (
-        enableAdvancedFileOps && (
+        enableAdvancedFileOps && !hasWslSourceSelection && (
           <button
             type="button"
             onClick={() => void requestMoveSamplesToTrash(selectedSampleIds)}
@@ -321,7 +328,9 @@ export const SampleBatchActionBar: React.FC<SampleBatchActionBarProps> = ({
         )
       )}
 
-      {enableAdvancedFileOps && !trashFilterActive && (
+      {enableAdvancedFileOps &&
+        !trashFilterActive &&
+        !hasWslSourceSelection && (
         <button
           type="button"
           onClick={() => openBatchRenameModal(selectedSampleIds)}

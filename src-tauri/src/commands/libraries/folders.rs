@@ -2,8 +2,8 @@ use crate::commands::{parent_folder_path, FolderStat};
 use crate::db::{get_active_profile_id, run_read_query, AppState};
 use crate::scanner::path_lookup_key;
 use crate::security::{
-    display_leaf, has_ntfs_ads_colon, is_safe_library_dir, is_unc_or_network_path,
-    normalize_clean_path, strip_verbatim_prefix,
+    display_leaf, has_ntfs_ads_colon, is_safe_indexed_library_dir, is_unc_or_network_path,
+    is_wsl_unc_path, normalize_clean_path, strip_verbatim_prefix, validate_wsl_dir_in_library,
 };
 use rusqlite::{params, Connection};
 use std::collections::HashMap;
@@ -134,7 +134,7 @@ pub(super) fn validate_and_resolve_scan_paths(
     library_path: &str,
     target_folder: Option<&str>,
 ) -> Result<(PathBuf, String, PathBuf, String), String> {
-    let safe_root = is_safe_library_dir(library_path)?;
+    let safe_root = is_safe_indexed_library_dir(library_path)?;
     let norm_lib_path = normalize_clean_path(&safe_root.to_string_lossy());
 
     let (scan_dir, norm_scan_prefix) = if let Some(tf) = target_folder {
@@ -142,8 +142,13 @@ pub(super) fn validate_and_resolve_scan_paths(
         if tf_trimmed.is_empty() {
             (safe_root.clone(), norm_lib_path.clone())
         } else {
-            if is_unc_or_network_path(tf_trimmed) {
+            if is_unc_or_network_path(tf_trimmed) && !is_wsl_unc_path(tf_trimmed) {
                 return Err("Network and UNC paths are not allowed".to_string());
+            }
+            if is_wsl_unc_path(&safe_root.to_string_lossy()) {
+                let clean_tf = validate_wsl_dir_in_library(tf_trimmed, &safe_root)?;
+                let norm_tf = normalize_clean_path(&clean_tf.to_string_lossy());
+                return Ok((safe_root, norm_lib_path, clean_tf, norm_tf));
             }
             if has_ntfs_ads_colon(tf_trimmed) {
                 return Err("Alternate data stream paths are not allowed".to_string());

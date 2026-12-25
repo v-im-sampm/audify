@@ -16,6 +16,7 @@ interface ContextMenuFileActionsProps {
   activeContextSample: SampleItem;
   trashFilterActive: boolean;
   isVaultLocked: boolean;
+  isSourceReadOnly: boolean;
   vaultName?: string;
   selectedCollectionId: number | null;
   activeSubMenu: ContextMenuState["subMenu"];
@@ -39,6 +40,7 @@ export const ContextMenuFileActions: React.FC<ContextMenuFileActionsProps> = ({
   activeContextSample,
   trashFilterActive,
   isVaultLocked,
+  isSourceReadOnly,
   vaultName,
   selectedCollectionId,
   activeSubMenu,
@@ -64,7 +66,14 @@ export const ContextMenuFileActions: React.FC<ContextMenuFileActionsProps> = ({
   );
 
   useEffect(() => {
-    if (trashFilterActive || isMultiContext || isVaultLocked) return;
+    if (
+      trashFilterActive ||
+      isMultiContext ||
+      isVaultLocked ||
+      isSourceReadOnly
+    ) {
+      return;
+    }
     let alive = true;
     void fetchSampleRenameHistory(activeContextSample.id, 10).then((rows) => {
       if (!alive) return;
@@ -87,7 +96,10 @@ export const ContextMenuFileActions: React.FC<ContextMenuFileActionsProps> = ({
     trashFilterActive,
     isMultiContext,
     isVaultLocked,
+    isSourceReadOnly,
   ]);
+
+  if (isSourceReadOnly) return null;
 
   if (trashFilterActive) {
     return (

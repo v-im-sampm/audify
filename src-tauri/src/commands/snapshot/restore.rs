@@ -10,10 +10,14 @@ use super::{
     MAX_SNAPSHOT_TOTAL_IMAGES_BYTES, SNAPSHOT_DB_ENTRY,
 };
 use crate::commands::{query_profile_by_id, FullSnapshotRestoreResult};
+use crate::commands::profiles::wsl_paths::{
+    restore_wsl_settings_paths, sanitize_wsl_folder_in_libraries,
+};
 use crate::db::init_schema_on_conn;
 use crate::security::{
     detect_wallpaper_media_magic, ensure_not_inside_user_dir, has_ntfs_ads_colon,
-    is_forbidden_os_or_root_path, is_unc_or_network_path, is_valid_collection_icon, sanitize_err,
+    is_forbidden_os_or_root_path, is_safe_indexed_library_dir, is_unc_or_network_path,
+    is_valid_collection_icon, is_wsl_unc_path, sanitize_err,
     sanitize_hex_color_or_default, whitelist_and_sanitize_settings, ALLOWED_BG_VIDEO_EXTS,
     MAX_CUSTOM_BG_BYTES, MAX_CUSTOM_BG_VIDEO_BYTES,
 };
@@ -86,7 +90,7 @@ fn validate_staged_sqlite_db(staging_db: &Path, user_dir: &Path) -> Result<Conne
         return Err("Snapshot database contains unsupported views or triggers".to_string());
     }
 
-    // Reject snapshot DBs carrying unsafe library paths (UNC, ADS colons, traversal, forbidden OS/root folders, or inside user_dir).
+    // WSL references are allowed only when their selected indexed folder is still safe.
     {
         let mut stmt = conn
             .prepare("SELECT path FROM libraries")
@@ -99,11 +103,14 @@ fn validate_staged_sqlite_db(staging_db: &Path, user_dir: &Path) -> Result<Conne
                 .map_err(|_| "Snapshot database contains malformed library path".to_string())?;
             let trimmed = raw_lib.trim();
             if trimmed.is_empty()
-                || is_unc_or_network_path(trimmed)
+                || (is_unc_or_network_path(trimmed) && !is_wsl_unc_path(trimmed))
                 || has_ntfs_ads_colon(trimmed)
                 || crate::security::has_parent_dir_traversal(trimmed)
-                || is_forbidden_os_or_root_path(trimmed)
-                || ensure_not_inside_user_dir(user_dir, Path::new(trimmed)).is_err()
+                || (!is_wsl_unc_path(trimmed) && is_forbidden_os_or_root_path(trimmed))
+                || (is_wsl_unc_path(trimmed)
+                    && is_safe_indexed_library_dir(trimmed).is_err())
+                || (!is_wsl_unc_path(trimmed)
+                    && ensure_not_inside_user_dir(user_dir, Path::new(trimmed)).is_err())
             {
                 return Err(
                     "Snapshot database contains unsafe or forbidden library path".to_string(),
@@ -119,6 +126,23 @@ fn sanitize_restored_snapshot_db(conn: &mut Connection) {
     let Ok(tx) = conn.transaction() else {
         return;
     };
+    let library_roots: Vec<String> = tx
+        .prepare("SELECT path FROM libraries")
+        .ok()
+        .and_then(|mut stmt| {
+            stmt.query_map([], |r| r.get::<_, String>(0))
+                .ok()
+                .map(|rows| rows.flatten().collect())
+        })
+        .unwrap_or_default();
+    for root in &library_roots {
+        if is_wsl_unc_path(root) {
+            let _ = tx.execute(
+                "UPDATE libraries SET is_read_only = 1 WHERE path = ?1",
+                params![root],
+            );
+        }
+    }
     if let Ok(mut stmt) = tx.prepare("SELECT id, color, settings_json FROM profiles") {
         let rows: Vec<(i64, String, String)> = stmt
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
@@ -132,8 +156,9 @@ fn sanitize_restored_snapshot_db(conn: &mut Connection) {
             let safe_color = sanitize_hex_color_or_default(&color, "#38BDF8");
             let parsed = serde_json::from_str::<serde_json::Value>(&raw_settings)
                 .unwrap_or_else(|_| serde_json::json!({}));
-            let sanitized_settings = whitelist_and_sanitize_settings(&parsed, false, true)
+            let mut sanitized_settings = whitelist_and_sanitize_settings(&parsed, false, true)
                 .unwrap_or_else(|_| serde_json::json!({}));
+            restore_wsl_settings_paths(&parsed, &mut sanitized_settings, &library_roots);
             let safe_json =
                 serde_json::to_string(&sanitized_settings).unwrap_or_else(|_| "{}".to_string());
             let _ = tx.execute(
@@ -185,11 +210,13 @@ fn sanitize_restored_snapshot_db(conn: &mut Connection) {
             let safe_rule_path = rule_path.and_then(|rp| {
                 let t = rp.trim();
                 if t.is_empty()
-                    || is_unc_or_network_path(t)
+                    || (is_unc_or_network_path(t) && !is_wsl_unc_path(t))
                     || has_ntfs_ads_colon(t)
-                    || is_forbidden_os_or_root_path(t)
+                    || (!is_wsl_unc_path(t) && is_forbidden_os_or_root_path(t))
                 {
                     None
+                } else if is_wsl_unc_path(t) {
+                    sanitize_wsl_folder_in_libraries(t, &library_roots)
                 } else {
                     Some(t.to_string())
                 }
@@ -477,6 +504,27 @@ mod tests {
     impl Drop for TestDir {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn staged_snapshot_rejects_network_and_unselected_wsl_roots() {
+        let tmp = TestDir::new("unsafe_libraries");
+        let user_dir = tmp.0.join("user");
+        let conn = init_db(&user_dir).expect("init db");
+        for path in [
+            r"\\evil\share\Audio",
+            r"\\wsl.localhost\Ubuntu\home\me",
+            r"\\wsl$\Ubuntu\etc\audio",
+        ] {
+            conn.execute(
+                "INSERT INTO libraries (path, name) VALUES (?1, 'Unsafe')",
+                params![path],
+            )
+            .unwrap();
+            assert!(validate_staged_sqlite_db(&user_dir.join("samples.db"), &user_dir).is_err(), "{path}");
+            conn.execute("DELETE FROM libraries WHERE path = ?1", params![path])
+                .unwrap();
         }
     }
 
