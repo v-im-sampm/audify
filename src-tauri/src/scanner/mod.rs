@@ -20,6 +20,7 @@ use crate::security::{is_unc_or_network_path, normalize_clean_path};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicUsize;
 use walkdir::WalkDir;
 
 pub const SUPPORTED_EXTENSIONS: &[&str] =
